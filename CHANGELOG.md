@@ -17,6 +17,8 @@ Two versions move independently in Harbor (RFC §5.3):
 
 ## [Unreleased]
 
+## [1.61.1] - 2026-12-01
+
 ### Fixed
 
 - **Turn projection no longer stalls on one unprojectable event.** An
