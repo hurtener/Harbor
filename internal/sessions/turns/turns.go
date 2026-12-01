@@ -612,7 +612,10 @@ func (c ErrorClass) Valid() bool {
 // everything the row carries is bounded, and an over-bound input
 // fails loud (ErrInvalidInput) rather than being silently truncated —
 // except the reasoning / activity / attachment windows, whose overflow
-// is the explicit lower-bound / partial contract (see row.go).
+// is the explicit lower-bound / partial contract (see row.go). The
+// inline answer text carries no projection bound of its own: the
+// producer already emitted it under its configured output limits, and
+// the row stores it as produced.
 const (
 	// MaxListLimit bounds one List page so no caller can turn the
 	// paged read into an accidental unbounded dump. The PUBLIC list
@@ -682,13 +685,6 @@ const (
 	// MaxQueryRunes bounds the renderable query text (runes,
 	// post-validation). An over-bound query fails loud.
 	MaxQueryRunes = 32 * 1024
-	// MaxInlineAnswerBytes bounds the inline answer text. An inline
-	// answer at or above the bound is refused with ErrContextLeak — the
-	// runtime must route heavy answers through the artifact store by
-	// reference (the heavy-content discipline mirrored at the
-	// projection edge; the default matches the runtime heavy-output
-	// threshold).
-	MaxInlineAnswerBytes = 32 * 1024
 	// MaxActivitySummaryRunes bounds one activity row's content-free
 	// summary (duration / error class — never raw arguments or
 	// results).
@@ -766,11 +762,6 @@ var (
 	// over-bound input (empty turn id, over-bound query, invalid
 	// attachment, ...). Fails loud; never a silent clamp or drop.
 	ErrInvalidInput = errors.New("turns: invalid input")
-	// ErrContextLeak — an inline answer met or exceeded
-	// MaxInlineAnswerBytes. Heavy answers MUST route through the
-	// artifact store by reference; an inline heavy answer is a leak
-	// and is refused loudly, never truncated.
-	ErrContextLeak = errors.New("turns: heavy answer reached the row as raw inline bytes — route by artifact reference")
 	// ErrInvalidCursor — a List cursor was malformed, version-mismatched,
 	// or otherwise unreadable. Never silently resets to page one.
 	ErrInvalidCursor = errors.New("turns: invalid or unreadable page cursor")

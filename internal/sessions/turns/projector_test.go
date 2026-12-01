@@ -315,6 +315,46 @@ func sealComplete(p *Projector, id identity.Identity) error {
 	return err
 }
 
+// TestProjector_LargeInlineAnswerRoundTrips pins that an inline answer
+// is stored as the producer emitted it, whatever its size: there is no
+// projection-edge size refusal (the producer's own output limits bound
+// it). The answer round-trips byte-exact through Update, Seal and Get.
+func TestProjector_LargeInlineAnswerRoundTrips(t *testing.T) {
+	p, _ := newTestProjector(t, 0, false)
+	id := tripleA()
+	row, err := appendTurn(p, id, "run-1")
+	if err != nil {
+		t.Fatalf("append: %v", err)
+	}
+	// Well above the former 32 KiB refusal, multi-byte included.
+	text := strings.Repeat("answer ñ — ", 6000)
+	if len(text) <= 64*1024 {
+		t.Fatalf("fixture is %d bytes, want > 64 KiB", len(text))
+	}
+	ans := Answer{State: AnswerStateInline, Inline: text}
+	updated, err := p.Update(context.Background(), id, "run-1", row.Version, Update{Answer: &ans, EventSeq: 5})
+	if err != nil {
+		t.Fatalf("large inline answer update: %v", err)
+	}
+	sealed, err := p.Seal(context.Background(), id, "run-1", updated.Version, Seal{Status: StatusComplete, FinishReason: FinishGoal})
+	if err != nil {
+		t.Fatalf("seal: %v", err)
+	}
+	got, err := p.Get(context.Background(), id, "run-1")
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	for name, r := range map[string]TurnRow{"seal": sealed, "get": got} {
+		if r.Answer.State != AnswerStateInline || r.Answer.Inline != text || r.Answer.Complete != CompletenessComplete {
+			t.Errorf("%s answer = state %q complete %q len %d, want inline/complete/%d bytes byte-exact",
+				name, r.Answer.State, r.Answer.Complete, len(r.Answer.Inline), len(text))
+		}
+	}
+	if !got.Sealed || got.Status != StatusComplete {
+		t.Errorf("row = sealed %v status %q, want sealed complete", got.Sealed, got.Status)
+	}
+}
+
 func TestProjector_Update_ValidationFailsLoud(t *testing.T) {
 	p, _ := newTestProjector(t, 0, false)
 	id := tripleA()
@@ -324,10 +364,6 @@ func TestProjector_Update_ValidationFailsLoud(t *testing.T) {
 	}
 	v := row.Version
 
-	heavy := Answer{State: AnswerStateInline, Inline: strings.Repeat("x", MaxInlineAnswerBytes)}
-	if _, err := p.Update(context.Background(), id, "run-1", v, Update{Answer: &heavy}); !errors.Is(err, ErrContextLeak) {
-		t.Errorf("heavy inline answer error=%v, want ErrContextLeak", err)
-	}
 	both := Answer{State: AnswerStateInline, Inline: "x", Ref: &AnswerRef{ID: "a"}}
 	if _, err := p.Update(context.Background(), id, "run-1", v, Update{Answer: &both}); !errors.Is(err, ErrInvalidInput) {
 		t.Errorf("inline+ref answer error=%v, want ErrInvalidInput", err)

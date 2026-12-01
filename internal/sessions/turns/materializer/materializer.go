@@ -441,7 +441,8 @@ type Result struct {
 	EventsApplied int
 	// EventsSkipped is the count of events deliberately not processed
 	// (unrecognised type, incomplete identity, unknown session, fenced
-	// session, sealed turn, unroutable run).
+	// session, sealed turn, unroutable run, or a quarantined event whose
+	// data the turn row cannot represent).
 	EventsSkipped int
 	// SessionsTouched is the number of sessions whose state was
 	// created or updated during the pass.
@@ -497,7 +498,10 @@ type Result struct {
 // the same already-sealed task/run is acknowledged without mutating the row so
 // its session checkpoint and the global cursor can advance; same-event
 // conflicts remain hard failures. Per-event skips that are expected (erasure
-// fences, sealed turns, unclassifiable steps) are counted, not raised.
+// fences, sealed turns, unclassifiable steps) are counted, not raised. A
+// deterministic, data-shaped refusal of one event (turns.ErrInvalidInput /
+// turns.ErrInvalidStatus) quarantines that event: it is logged once, counted
+// as skipped, only its own turn is degraded, and the cursor moves on.
 func (m *Materializer) Materialize(ctx context.Context) (Result, error) {
 	var res Result
 	m.mu.Lock()

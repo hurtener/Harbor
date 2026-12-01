@@ -31,10 +31,6 @@ import (
 type Projector struct {
 	store Store
 	clock Clock
-	// inlineLimit is the maximum inline-answer byte length
-	// (MaxInlineAnswerBytes by default); an inline answer at or above
-	// it is refused with ErrContextLeak.
-	inlineLimit int
 	// activityLimit is the configured inline activity window: it MUST
 	// cover the configured per-turn tool-call budget while that budget
 	// is at or below the Protocol ceiling, and is capped at the
@@ -62,13 +58,6 @@ type ProjectorOption func(*Projector)
 // Production code uses the real clock.
 func WithClock(c Clock) ProjectorOption {
 	return func(p *Projector) { p.clock = c }
-}
-
-// WithInlineAnswerLimit overrides the inline-answer byte bound
-// (default MaxInlineAnswerBytes). A value <= 0 makes New fail loud at
-// construction — a broken bound is never silently ignored.
-func WithInlineAnswerLimit(n int) ProjectorOption {
-	return func(p *Projector) { p.inlineLimit = n }
 }
 
 // WithActivityLimit configures the inline activity window of a row
@@ -107,8 +96,8 @@ func WithErasureProbe(pb ErasureProbe) ProjectorOption {
 	return func(p *Projector) { p.probe = pb }
 }
 
-// New constructs a Projector over a mandatory Store. A nil store, a
-// non-positive inline-answer bound, an inline activity limit outside
+// New constructs a Projector over a mandatory Store. A nil store, an
+// inline activity limit outside
 // [1, MaxActivityRows], or an inline activity limit below the
 // configured tool budget (while that budget is at or below the
 // Protocol ceiling) fails loud at construction — never a nil-panicking
@@ -123,15 +112,11 @@ func New(store Store, opts ...ProjectorOption) (*Projector, error) {
 	p := &Projector{
 		store:         store,
 		clock:         realClock{},
-		inlineLimit:   MaxInlineAnswerBytes,
 		activityLimit: DefaultActivityLimit,
 		toolBudget:    DefaultToolBudget,
 	}
 	for _, opt := range opts {
 		opt(p)
-	}
-	if p.inlineLimit <= 0 {
-		return nil, fmt.Errorf("turns: New requires a positive inline-answer limit, got %d", p.inlineLimit)
 	}
 	if p.activityLimit < 1 || p.activityLimit > MaxActivityRows {
 		return nil, fmt.Errorf("turns: New requires an inline activity limit in [1, %d], got %d", MaxActivityRows, p.activityLimit)
@@ -299,7 +284,7 @@ func (p *Projector) Update(ctx context.Context, id identity.Identity, turnID Tur
 		}
 	}
 	if u.Answer != nil {
-		if err := validateAnswer(*u.Answer, p.inlineLimit); err != nil {
+		if err := validateAnswer(*u.Answer); err != nil {
 			return TurnRow{}, fmt.Errorf("turns: update answer: %w", err)
 		}
 	}
@@ -1170,14 +1155,14 @@ func clampReasoning(fed []ReasoningStep) Reasoning {
 }
 
 // validateAnswer validates the answer component against the CLOSED
-// UNION state contract: exactly the content the state declares, an
-// inline answer at or above the inline bound is ErrContextLeak (heavy
-// answers MUST route by artifact reference), every artifact reference
+// UNION state contract: exactly the content the state declares (an
+// inline answer of any size the producer emitted is stored as-is — the
+// producer's configured output limits already bound it), every artifact reference
 // metadata string is valid UTF-8, bounded, and free of NUL /
 // C0-control / DEL ambiguity, and the derived Complete must stay
 // consistent with State. A failed read is NEVER expressed as Empty —
 // it is Evicted or Unavailable.
-func validateAnswer(a Answer, inlineLimit int) error {
+func validateAnswer(a Answer) error {
 	if !a.State.Valid() {
 		return fmt.Errorf("%w: answer state %q", ErrInvalidInput, a.State)
 	}
@@ -1185,10 +1170,6 @@ func validateAnswer(a Answer, inlineLimit int) error {
 	case AnswerStateInline:
 		if a.Ref != nil {
 			return fmt.Errorf("%w: inline answer carries a ref", ErrInvalidInput)
-		}
-		if len([]byte(a.Inline)) >= inlineLimit {
-			return fmt.Errorf("%w: inline answer is %d bytes (>= %d) — route by artifact reference",
-				ErrContextLeak, len([]byte(a.Inline)), inlineLimit)
 		}
 	case AnswerStateArtifactRef:
 		if a.Ref == nil {

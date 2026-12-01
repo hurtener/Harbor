@@ -250,9 +250,9 @@ type Answer struct {
 
 // AnswerRef is the metadata-only reference to a heavy answer routed
 // through the artifact store. Bytes are fetched by id through the
-// artifact surface; the projection carries metadata only (the
-// heavy-content discipline — an inline heavy answer is refused at the
-// projection edge with ErrContextLeak).
+// artifact surface; the projection carries metadata only. An inline
+// answer is stored as produced, whatever its size: the producer's own
+// output limits already bound it.
 type AnswerRef struct {
 	// ID is the content-addressed artifact identifier.
 	ID string

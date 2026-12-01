@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math"
 	"strings"
 	"time"
@@ -253,6 +254,24 @@ func (m *Materializer) applyEvent(ctx context.Context, ev events.Event) (applied
 			sess.fenced = true
 			return false, true, nil
 		}
+		if quarantinable(ctx, err) {
+			// A deterministic, data-shaped refusal of THIS event: the
+			// event (or the task record it reads) carries a shape the
+			// turn row cannot represent. Re-applying it would refuse
+			// identically forever and the single global cursor would
+			// never pass it, so no turn of any session would project
+			// again. Quarantine it instead: nothing was written for it,
+			// only its own turn is degraded (the component it would have
+			// set stays as the row already reports it — e.g. the answer
+			// stays unavailable and the row stays unsealed), and the
+			// pass continues. memSeq records it so this instance logs it
+			// once and never re-derives it.
+			sess.memSeq = ev.Sequence
+			m.log(ctx, slog.LevelWarn, "turns materializer quarantined an unprojectable event; only its turn is degraded",
+				slog.Uint64("seq", ev.Sequence), slog.String("event_type", string(ev.Type)),
+				slog.String("session_id", id.SessionID), slog.Any("error", err))
+			return false, true, nil
+		}
 		return false, false, err
 	}
 	if applied {
@@ -283,6 +302,23 @@ func (m *Materializer) applyEvent(ctx context.Context, ev events.Event) (applied
 		}
 	}
 	return applied, !applied, nil
+}
+
+// quarantinable reports whether err is a deterministic, data-shaped
+// refusal of ONE event's projection (turns.ErrInvalidInput /
+// turns.ErrInvalidStatus: an over-bound or malformed field, a corrupt
+// task-record answer envelope). Such a refusal reproduces on every
+// retry, so it must never hold the global cursor. Everything else —
+// store, lease, source, snapshot-read, run/task binding, version-race
+// and context failures — is NOT quarantinable: it keeps failing the
+// pass so the materializer retries from the same cursor.
+func quarantinable(ctx context.Context, err error) bool {
+	if err == nil || ctx.Err() != nil ||
+		errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) ||
+		errors.Is(err, turns.ErrLeaseNotHeld) {
+		return false
+	}
+	return errors.Is(err, turns.ErrInvalidInput) || errors.Is(err, turns.ErrInvalidStatus)
 }
 
 // routeKind names how an event routes to its turn (see routeOf).

@@ -3,6 +3,7 @@ package materializer
 import (
 	"context"
 	"errors"
+	"log/slog"
 
 	"github.com/hurtener/Harbor/internal/identity"
 	"github.com/hurtener/Harbor/internal/sessions/turns"
@@ -114,6 +115,18 @@ func (m *Materializer) convergePending(ctx context.Context, res *Result) error {
 				// failure.
 				sess.fenced = true
 				res.FencedSessions++
+				continue
+			}
+			if quarantinable(ctx, err) {
+				// The task record's answer can never be projected (a
+				// deterministic, data-shaped refusal): drop the entry so
+				// it cannot fail every later pass. Only this turn is
+				// degraded — its answer stays unavailable and the row
+				// stays unsealed; a restart that restores the durable
+				// pending mark re-reads it once more.
+				ts.pendingComplete = false
+				m.log(ctx, slog.LevelWarn, "turns materializer dropped an unprojectable pending completion; only its turn is degraded",
+					slog.String("session_id", sess.id.SessionID), slog.String("task_id", pw.taskID), slog.Any("error", err))
 				continue
 			}
 			// A hard failure (a transient snapshot error, a binding

@@ -17,6 +17,21 @@ Two versions move independently in Harbor (RFC §5.3):
 
 ## [Unreleased]
 
+## [1.61.1] - 2026-12-01
+
+### Fixed
+
+- **Turn projection no longer stalls on one unprojectable event.** An
+  inline answer of 32 KiB or more was refused at the turn projection,
+  although the runtime had produced it within its own output limits. The
+  refused event held the single materializer cursor, so no later turn of
+  any session was projected. Inline answers are now stored as produced,
+  whatever their size. An event whose data the turn row cannot represent
+  is logged, counted as skipped and passed; only its own turn is left
+  degraded. Store, lease, source and context failures still fail the pass
+  and retry from the same cursor. A runtime stuck on such an event
+  catches up by itself after the upgrade.
+
 ## [1.61.0] - 2026-11-23
 
 ### Added

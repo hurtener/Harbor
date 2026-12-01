@@ -720,13 +720,15 @@ func TestMaterialize_TaskSnapshot_UnrepresentableFailureMessageCannotStallProjec
 // bounds, redaction posture, cross-identity denial
 // ---------------------------------------------------------------------------
 
-// TestMaterialize_TaskSnapshot_BoundsFailLoudly pins the never-clamp
-// contract at the seam: an over-bound query, inline answer, or attachment
-// id is REFUSED loudly by the projector (the
-// pass fails and the offending event does NOT advance the checkpoint)
-// — never truncated, never silently omitted. Optional task-record terminal
-// messages have the explicit legacy-tolerance contract pinned above.
-func TestMaterialize_TaskSnapshot_BoundsFailLoudly(t *testing.T) {
+// TestMaterialize_TaskSnapshot_BoundsQuarantineOnlyTheirTurn pins the
+// never-clamp contract at the seam together with the never-stall rule:
+// an over-bound query or attachment id is REFUSED by the projector —
+// never truncated — and the refused event is quarantined so the pass
+// still succeeds and only that turn is degraded. An inline answer has no
+// projection bound at all: one above the former 32 KiB refusal projects
+// and seals byte-exact. Optional task-record terminal messages have the
+// explicit legacy-tolerance contract pinned above.
+func TestMaterialize_TaskSnapshot_BoundsQuarantineOnlyTheirTurn(t *testing.T) {
 	t.Run("over-bound query", func(t *testing.T) {
 		h := newHarness(t, "")
 		defer h.closeStore()
@@ -734,40 +736,46 @@ func TestMaterialize_TaskSnapshot_BoundsFailLoudly(t *testing.T) {
 			QueryPresent: true, Query: strings.Repeat("q", turns.MaxQueryRunes+1),
 		})
 		m := h.newMaterializer(t, WithTaskSnapshotReader(reader))
-		h.src.publish(t, spawnEv(h.id, "run-bq", "task-bq", tasks.KindForeground, ""))
-		_, err := m.Materialize(context.Background())
-		if err == nil || !errors.Is(err, turns.ErrInvalidInput) {
-			t.Fatalf("over-bound query = %v, want ErrInvalidInput", err)
+		last := h.src.publish(t, spawnEv(h.id, "run-bq", "task-bq", tasks.KindForeground, ""))
+		res, err := m.Materialize(context.Background())
+		if err != nil {
+			t.Fatalf("over-bound query = %v, want the event quarantined (nil pass error)", err)
 		}
-		cp, cerr := h.proj.Checkpoint(context.Background(), h.id)
-		if cerr != nil {
-			t.Fatalf("checkpoint: %v", cerr)
+		if res.Cursor != last.Sequence || res.EventsSkipped != 1 {
+			t.Errorf("cursor %d skipped %d, want %d / 1", res.Cursor, res.EventsSkipped, last.Sequence)
 		}
-		if cp != 0 {
-			t.Errorf("checkpoint = %d, want 0 (the refused append advanced nothing)", cp)
+		if _, err := h.proj.Get(context.Background(), h.id, "task-bq"); !errors.Is(err, turns.ErrTurnNotFound) {
+			t.Errorf("turn = %v, want ErrTurnNotFound (the refused append wrote nothing, never a truncated query)", err)
 		}
 	})
-	t.Run("over-bound inline answer", func(t *testing.T) {
+	t.Run("large inline answer projects as-is", func(t *testing.T) {
 		h := newHarness(t, "")
 		defer h.closeStore()
+		answer := strings.Repeat("a", 35653) // the size that stalled a runtime at the old 32 KiB bound
 		reader := newFakeTaskReader().set("task-ba", TaskSnapshot{
-			AnswerPresent: true, Answer: turns.Answer{State: turns.AnswerStateInline, Inline: strings.Repeat("a", turns.MaxInlineAnswerBytes)},
+			AnswerPresent: true, Answer: turns.Answer{State: turns.AnswerStateInline, Inline: answer},
 		})
 		m := h.newMaterializer(t, WithTaskSnapshotReader(reader))
 		quad := testQuad(h.id, "run-ba")
 		h.src.publish(t, spawnEv(h.id, quad.RunID, "task-ba", tasks.KindForeground, ""))
 		h.src.publish(t, startedEv(h.id, "task-ba"))
-		h.src.publish(t, completedEv(h.id, "task-ba"))
-		_, err := m.Materialize(context.Background())
-		if err == nil || !errors.Is(err, turns.ErrContextLeak) {
-			t.Fatalf("over-bound inline answer = %v, want ErrContextLeak (route by artifact reference)", err)
+		last := h.src.publish(t, completedEv(h.id, "task-ba"))
+		if _, err := m.Materialize(context.Background()); err != nil {
+			t.Fatalf("large inline answer: %v", err)
+		}
+		row := mustGetRow(t, h, "task-ba")
+		if !row.Sealed || row.Status != turns.StatusComplete {
+			t.Errorf("row = sealed %v status %q, want sealed complete", row.Sealed, row.Status)
+		}
+		if row.Answer.State != turns.AnswerStateInline || row.Answer.Inline != answer {
+			t.Errorf("answer = state %q len %d, want inline %d bytes byte-exact", row.Answer.State, len(row.Answer.Inline), len(answer))
 		}
 		cp, cerr := h.proj.Checkpoint(context.Background(), h.id)
 		if cerr != nil {
 			t.Fatalf("checkpoint: %v", cerr)
 		}
-		if cp != 2 {
-			t.Errorf("checkpoint = %d, want 2 (the refused completion did not advance)", cp)
+		if cp != last.Sequence {
+			t.Errorf("checkpoint = %d, want %d", cp, last.Sequence)
 		}
 	})
 	t.Run("over-bound attachment id", func(t *testing.T) {
@@ -777,17 +785,16 @@ func TestMaterialize_TaskSnapshot_BoundsFailLoudly(t *testing.T) {
 			InputsPresent: true, Inputs: []turns.Attachment{{ID: strings.Repeat("i", turns.MaxArtifactIDRunes+1)}},
 		})
 		m := h.newMaterializer(t, WithTaskSnapshotReader(reader))
-		h.src.publish(t, spawnEv(h.id, "run-bi", "task-bi", tasks.KindForeground, ""))
-		_, err := m.Materialize(context.Background())
-		if err == nil || !errors.Is(err, turns.ErrInvalidInput) {
-			t.Fatalf("over-bound attachment id = %v, want ErrInvalidInput", err)
+		last := h.src.publish(t, spawnEv(h.id, "run-bi", "task-bi", tasks.KindForeground, ""))
+		res, err := m.Materialize(context.Background())
+		if err != nil {
+			t.Fatalf("over-bound attachment id = %v, want the event quarantined (nil pass error)", err)
 		}
-		cp, cerr := h.proj.Checkpoint(context.Background(), h.id)
-		if cerr != nil {
-			t.Fatalf("checkpoint: %v", cerr)
+		if res.Cursor != last.Sequence || res.EventsSkipped != 1 {
+			t.Errorf("cursor %d skipped %d, want %d / 1", res.Cursor, res.EventsSkipped, last.Sequence)
 		}
-		if cp != 0 {
-			t.Errorf("checkpoint = %d, want 0 (the refused append advanced nothing)", cp)
+		if _, err := h.proj.Get(context.Background(), h.id, "task-bi"); !errors.Is(err, turns.ErrTurnNotFound) {
+			t.Errorf("turn = %v, want ErrTurnNotFound (the refused append wrote nothing)", err)
 		}
 	})
 }
@@ -795,9 +802,13 @@ func TestMaterialize_TaskSnapshot_BoundsFailLoudly(t *testing.T) {
 // TestMaterialize_TaskSnapshot_CorruptSnapshotContractRefused pins the
 // DTO-contract gate: a reader that reports an invalid answer envelope
 // (a state outside inline / artifact_ref / empty, or content on an
-// absent answer) is corrupt and fails the projection loudly — never
-// silently mapped onto a weaker claim.
+// absent answer) is refused with turns.ErrInvalidInput — never silently
+// mapped onto a weaker claim — and its event is quarantined: nothing is
+// written for it and the pass continues.
 func TestMaterialize_TaskSnapshot_CorruptSnapshotContractRefused(t *testing.T) {
+	if err := validateTaskSnapshot(TaskSnapshot{AnswerPresent: true, Answer: turns.Answer{State: "bogus"}}); !errors.Is(err, turns.ErrInvalidInput) {
+		t.Fatalf("invalid answer state = %v, want ErrInvalidInput", err)
+	}
 	t.Run("invalid answer state", func(t *testing.T) {
 		h := newHarness(t, "")
 		defer h.closeStore()
@@ -809,8 +820,11 @@ func TestMaterialize_TaskSnapshot_CorruptSnapshotContractRefused(t *testing.T) {
 		h.src.publish(t, spawnEv(h.id, quad.RunID, "task-cc", tasks.KindForeground, ""))
 		h.src.publish(t, startedEv(h.id, "task-cc"))
 		h.src.publish(t, completedEv(h.id, "task-cc"))
-		if _, err := m.Materialize(context.Background()); err == nil {
-			t.Fatal("a corrupt answer envelope must fail the projection loudly")
+		if _, err := m.Materialize(context.Background()); err != nil {
+			t.Fatalf("a corrupt answer envelope must quarantine its event, got pass error %v", err)
+		}
+		if _, err := h.proj.Get(context.Background(), h.id, "task-cc"); !errors.Is(err, turns.ErrTurnNotFound) {
+			t.Errorf("turn = %v, want ErrTurnNotFound (the corrupt snapshot refused the spawn append)", err)
 		}
 	})
 	t.Run("absent answer carries content", func(t *testing.T) {
@@ -821,8 +835,11 @@ func TestMaterialize_TaskSnapshot_CorruptSnapshotContractRefused(t *testing.T) {
 		})
 		m := h.newMaterializer(t, WithTaskSnapshotReader(reader))
 		h.src.publish(t, spawnEv(h.id, "run-cc2", "task-cc2", tasks.KindForeground, ""))
-		if _, err := m.Materialize(context.Background()); err == nil {
-			t.Fatal("an absent answer with content must fail the projection loudly")
+		if _, err := m.Materialize(context.Background()); err != nil {
+			t.Fatalf("an absent answer with content must quarantine its event, got pass error %v", err)
+		}
+		if _, err := h.proj.Get(context.Background(), h.id, "task-cc2"); !errors.Is(err, turns.ErrTurnNotFound) {
+			t.Errorf("turn = %v, want ErrTurnNotFound", err)
 		}
 	})
 }
