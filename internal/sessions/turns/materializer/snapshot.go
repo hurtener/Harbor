@@ -53,12 +53,14 @@ var ErrSnapshotRunIDMismatch = errors.New("materializer: task snapshot run id di
 //     run through the runtime's audit redactor (the same redaction the
 //     task record received before persistence). The materializer does
 //     not re-redact and cannot make hostile text safe.
-//   - BOUNDED — query, inline answer, and
-//     attachment / reference metadata must respect the turns
-//     projection's bounds (turns.MaxQueryRunes,
-//     turns.MaxInlineAnswerBytes, ...).
-//     An over-bound value is REFUSED loudly by the projector — the
-//     seam never truncates, clamps, or silently omits. The one optional
+//   - BOUNDED — query and attachment / reference metadata must
+//     respect the turns projection's bounds (turns.MaxQueryRunes,
+//     turns.MaxArtifactIDRunes, ...). The inline answer is stored as
+//     the producer emitted it, with no projection bound of its own.
+//     An over-bound value is REFUSED by the projector — the seam never
+//     truncates, clamps, or silently omits; the materializer
+//     quarantines the one event it belongs to (see applyEvent) instead
+//     of stalling the whole projection. The one optional
 //     legacy-tolerance exception is a terminal failure message: invalid
 //     UTF-8, NUL/C0/DEL controls, or a value over
 //     turns.MaxTerminalMessageRunes is omitted as unavailable so historical
@@ -231,10 +233,12 @@ func snapshotFailureMessage(message string) string {
 // persisted task event (the spawn / completion / failure projections
 // in observe.go) — never on a Protocol read. A nil reader or a missing
 // record (ErrTaskSnapshotNotFound) is the honest legacy-absence case:
-// the zero snapshot leaves every component explicitly unavailable. Any
-// other error — or a snapshot that violates the DTO contract or the
-// identity/task/run BINDING — is a transient/hard snapshot failure
-// that aborts the projection without advancing the checkpoint.
+// the zero snapshot leaves every component explicitly unavailable. A
+// snapshot that violates the DTO contract is refused with
+// turns.ErrInvalidInput (the event it belongs to is quarantined). Any
+// other error — or a snapshot that violates the identity/task/run
+// BINDING — is a transient/hard snapshot failure that aborts the
+// projection without advancing the checkpoint.
 //
 // The BINDING is enforced here at the seam: the read is requested under
 // the exact event identity and event-derived task id, and a nonempty
@@ -322,33 +326,34 @@ func bindRunID(eventRunID, boundRunID, snapRunID string) (string, error) {
 // envelope (inline / artifact_ref / empty — the only states the reader
 // may report), an artifact_ref answer must carry its ref, an inline /
 // empty answer must not, and an absent answer must carry no content. A
-// reader that violates the contract is corrupt and fails the
-// projection loudly — it is never silently mapped onto a weaker claim.
+// snapshot that violates the contract is refused with
+// turns.ErrInvalidInput — it is never silently mapped onto a weaker
+// claim; the materializer quarantines the event it belongs to.
 func validateTaskSnapshot(s TaskSnapshot) error {
 	if !s.AnswerPresent {
 		if s.Answer.State != "" || s.Answer.Inline != "" || s.Answer.Ref != nil {
-			return fmt.Errorf("materializer: task snapshot answer is absent but carries content (state %q) — corrupt snapshot refused", s.Answer.State)
+			return fmt.Errorf("%w: materializer: task snapshot answer is absent but carries content (state %q) — corrupt snapshot refused", turns.ErrInvalidInput, s.Answer.State)
 		}
 		return nil
 	}
 	switch s.Answer.State {
 	case turns.AnswerStateInline:
 		if s.Answer.Ref != nil {
-			return fmt.Errorf("materializer: task snapshot inline answer carries a ref — corrupt snapshot refused")
+			return fmt.Errorf("%w: materializer: task snapshot inline answer carries a ref — corrupt snapshot refused", turns.ErrInvalidInput)
 		}
 	case turns.AnswerStateArtifactRef:
 		if s.Answer.Ref == nil || s.Answer.Ref.ID == "" {
-			return fmt.Errorf("materializer: task snapshot artifact_ref answer carries no ref — corrupt snapshot refused")
+			return fmt.Errorf("%w: materializer: task snapshot artifact_ref answer carries no ref — corrupt snapshot refused", turns.ErrInvalidInput)
 		}
 		if s.Answer.Inline != "" {
-			return fmt.Errorf("materializer: task snapshot artifact_ref answer carries inline text — corrupt snapshot refused")
+			return fmt.Errorf("%w: materializer: task snapshot artifact_ref answer carries inline text — corrupt snapshot refused", turns.ErrInvalidInput)
 		}
 	case turns.AnswerStateEmpty:
 		if s.Answer.Inline != "" || s.Answer.Ref != nil {
-			return fmt.Errorf("materializer: task snapshot empty answer carries content — corrupt snapshot refused")
+			return fmt.Errorf("%w: materializer: task snapshot empty answer carries content — corrupt snapshot refused", turns.ErrInvalidInput)
 		}
 	default:
-		return fmt.Errorf("materializer: task snapshot answer state %q is not a definite envelope (inline / artifact_ref / empty) — corrupt snapshot refused", s.Answer.State)
+		return fmt.Errorf("%w: materializer: task snapshot answer state %q is not a definite envelope (inline / artifact_ref / empty) — corrupt snapshot refused", turns.ErrInvalidInput, s.Answer.State)
 	}
 	return nil
 }

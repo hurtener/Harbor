@@ -31,6 +31,7 @@ import (
 	"fmt"
 	"reflect"
 	"runtime"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -209,6 +210,40 @@ func Run(t *testing.T, factory Factory) {
 		}
 		if got.Sequence != row.Sequence {
 			t.Errorf("sequence changed on update — the ordering key is immutable")
+		}
+	})
+
+	t.Run("Update_LargeInlineAnswer_RoundTrips", func(t *testing.T) {
+		// An inline answer is stored as the producer emitted it, with no
+		// size bound of its own: a store must persist and serve a large
+		// one byte-exact through both reads.
+		s, cleanup := factory()
+		defer cleanup()
+		ctx := context.Background()
+		id := triple("tenant-a", "user-a", "session-a")
+		row, err := s.AppendTurnIf(ctx, id, freshRow("run-1", id))
+		if err != nil {
+			t.Fatalf("append: %v", err)
+		}
+		text := strings.Repeat("large answer ñ — ", 16*1024) // > 256 KiB, multi-byte
+		next := row
+		next.Answer = turns.Answer{State: turns.AnswerStateInline, Inline: text, Complete: turns.CompletenessComplete}
+		if _, err := s.UpdateTurnIf(ctx, id, "run-1", row.Version, next); err != nil {
+			t.Fatalf("update: %v", err)
+		}
+		got, err := s.GetTurn(ctx, id, "run-1")
+		if err != nil {
+			t.Fatalf("get: %v", err)
+		}
+		if got.Answer.State != turns.AnswerStateInline || got.Answer.Inline != text {
+			t.Errorf("get answer = state %q len %d, want inline %d bytes byte-exact", got.Answer.State, len(got.Answer.Inline), len(text))
+		}
+		page, _, _, err := s.ListTurns(ctx, id, nil, 10)
+		if err != nil {
+			t.Fatalf("list: %v", err)
+		}
+		if len(page) != 1 || page[0].Answer.Inline != text {
+			t.Errorf("list answer did not round-trip byte-exact (rows %d)", len(page))
 		}
 	})
 
