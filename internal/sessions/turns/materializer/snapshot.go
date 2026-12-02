@@ -53,10 +53,10 @@ var ErrSnapshotRunIDMismatch = errors.New("materializer: task snapshot run id di
 //     run through the runtime's audit redactor (the same redaction the
 //     task record received before persistence). The materializer does
 //     not re-redact and cannot make hostile text safe.
-//   - BOUNDED — query and attachment / reference metadata must
-//     respect the turns projection's bounds (turns.MaxQueryRunes,
-//     turns.MaxArtifactIDRunes, ...). The inline answer is stored as
-//     the producer emitted it, with no projection bound of its own.
+//   - BOUNDED — attachment / reference metadata must
+//     respect the turns projection's bounds (turns.MaxArtifactIDRunes, ...).
+//     The query and the inline answer are stored as the producer
+//     emitted them, with no projection bound of their own.
 //     An over-bound value is REFUSED by the projector — the seam never
 //     truncates, clamps, or silently omits; the materializer
 //     quarantines the one event it belongs to (see applyEvent) instead
@@ -129,7 +129,7 @@ type TaskSnapshot struct {
 	RunID string
 
 	// QueryPresent reports whether the record carries a renderable
-	// user query. When true, Query (bounded by turns.MaxQueryRunes)
+	// user query. When true, Query (any length)
 	// and QueryAt feed the turn's Query component; when false the
 	// component stays unavailable.
 	QueryPresent bool

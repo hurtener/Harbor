@@ -17,6 +17,14 @@ Two versions move independently in Harbor (RFC §5.3):
 
 ## [Unreleased]
 
+## [1.61.2] - 2026-12-01
+
+### Fixed
+
+- **A long query no longer loses its turn.** The turn projection refused
+  a query above 32K runes, so that turn was never stored. The query is
+  now stored as recorded, at any length, like the inline answer.
+
 ## [1.61.1] - 2026-12-01
 
 ### Fixed

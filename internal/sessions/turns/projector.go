@@ -164,9 +164,6 @@ func (p *Projector) Append(ctx context.Context, id identity.Identity, a Append) 
 	if status.Terminal() {
 		return TurnRow{}, fmt.Errorf("%w: append cannot create a terminal row — use Seal", ErrInvalidStatus)
 	}
-	if utf8.RuneCountInString(a.Query) > MaxQueryRunes {
-		return TurnRow{}, fmt.Errorf("%w: query exceeds %d runes", ErrInvalidInput, MaxQueryRunes)
-	}
 	activity, err := normalizeActivity(a.Activity, p.activityLimit)
 	if err != nil {
 		return TurnRow{}, fmt.Errorf("turns: append activity: %w", err)

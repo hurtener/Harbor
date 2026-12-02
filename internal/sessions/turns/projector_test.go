@@ -175,7 +175,6 @@ func TestProjector_Append_ValidationFailsLoud(t *testing.T) {
 		want error
 	}{
 		{"empty turn id", Append{Query: "q"}, ErrInvalidInput},
-		{"over-bound query", Append{TurnID: "r", Query: strings.Repeat("x", MaxQueryRunes+1)}, ErrInvalidInput},
 		{"terminal status", Append{TurnID: "r", Query: "q", Status: StatusComplete}, ErrInvalidStatus},
 		{"unknown status", Append{TurnID: "r", Query: "q", Status: Status("bogus")}, ErrInvalidStatus},
 		{"empty activity tool", Append{TurnID: "r", Query: "q", Activity: []ActivityRow{{Tool: ""}}}, ErrInvalidInput},

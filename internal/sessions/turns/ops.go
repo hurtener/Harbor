@@ -101,7 +101,7 @@ type Append struct {
 	// not report one) — it is never silently equated with TaskID or
 	// TurnID.
 	RunID string
-	// Query is the renderable user query (bounded by MaxQueryRunes).
+	// Query is the renderable user query (any length).
 	// Empty is legitimate — the completeness state reports
 	// Unavailable for a run with no user-visible query.
 	Query string
