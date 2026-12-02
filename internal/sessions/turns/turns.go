@@ -682,9 +682,8 @@ const (
 	MaxAppResourceURIRunes = 2048
 	MaxAppDisplayModeRunes = 64
 	MaxAppToolCallIDRunes  = 256
-	// MaxQueryRunes bounds the renderable query text (runes,
-	// post-validation). An over-bound query fails loud.
-	MaxQueryRunes = 32 * 1024
+	// The query text has no projection bound: it is stored as the
+	// producer recorded it, like the inline answer.
 	// MaxActivitySummaryRunes bounds one activity row's content-free
 	// summary (duration / error class — never raw arguments or
 	// results).

@@ -209,7 +209,7 @@ type Agent struct {
 // Query is the renderable user query component.
 type Query struct {
 	// Text is the rendered query text (markdown-safe display text,
-	// bounded by MaxQueryRunes). Never the raw transcript.
+	// stored at any length). Never the raw transcript.
 	Text string
 	// At is the instant the query / input was made (the append's
 	// QueryAt, or the run's start instant when the runtime supplied

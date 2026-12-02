@@ -322,11 +322,13 @@ func RunMaterializerStore(t *testing.T, factory Factory) {
 		if keys, err := ms.ListIdentityRepairCandidates(c, turns.IdentityRepairKey{}, 10); err != nil || len(keys) != 0 {
 			t.Fatalf("candidates after settle = %+v; want none", keys)
 		}
-		if _, _, err := ms.RepairTurnIdentity(c, id, "complete", turns.IdentityFill{QueryPresent: true, Query: strings.Repeat("x", turns.MaxQueryRunes+1)}); err != nil {
+		if _, _, err := ms.RepairTurnIdentity(c, id, "complete", turns.IdentityFill{QueryPresent: true, Query: strings.Repeat("x", 32*1024+1)}); err != nil {
 			t.Fatalf("repair of a complete row must be a no-op even with an over-bound fill (nothing to fill): %v", err)
 		}
-		if _, _, err := ms.RepairTurnIdentity(c, id, "empty", turns.IdentityFill{QueryPresent: true, Query: strings.Repeat("x", turns.MaxQueryRunes+1)}); !errors.Is(err, turns.ErrInvalidInput) {
-			t.Fatalf("over-bound fill: %v; want ErrInvalidInput", err)
+		long := strings.Repeat("x", 32*1024+1)
+		row, changed, err = ms.RepairTurnIdentity(c, id, "empty", turns.IdentityFill{QueryPresent: true, Query: long})
+		if err != nil || !changed || row.Query.Text != long {
+			t.Fatalf("long query fill = len %d changed=%v err=%v; want the query stored at full length", len(row.Query.Text), changed, err)
 		}
 	})
 

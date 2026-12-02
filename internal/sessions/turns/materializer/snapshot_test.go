@@ -722,30 +722,26 @@ func TestMaterialize_TaskSnapshot_UnrepresentableFailureMessageCannotStallProjec
 
 // TestMaterialize_TaskSnapshot_BoundsQuarantineOnlyTheirTurn pins the
 // never-clamp contract at the seam together with the never-stall rule:
-// an over-bound query or attachment id is REFUSED by the projector —
+// an over-bound attachment id is REFUSED by the projector —
 // never truncated — and the refused event is quarantined so the pass
-// still succeeds and only that turn is degraded. An inline answer has no
-// projection bound at all: one above the former 32 KiB refusal projects
-// and seals byte-exact. Optional task-record terminal messages have the
+// still succeeds and only that turn is degraded. A query or an inline answer has no
+// projection bound at all: one above the former refusal projects
+// byte-exact. Optional task-record terminal messages have the
 // explicit legacy-tolerance contract pinned above.
 func TestMaterialize_TaskSnapshot_BoundsQuarantineOnlyTheirTurn(t *testing.T) {
-	t.Run("over-bound query", func(t *testing.T) {
+	t.Run("long query projects as-is", func(t *testing.T) {
 		h := newHarness(t, "")
 		defer h.closeStore()
-		reader := newFakeTaskReader().set("task-bq", TaskSnapshot{
-			QueryPresent: true, Query: strings.Repeat("q", turns.MaxQueryRunes+1),
-		})
+		query := strings.Repeat("q", 32*1024+1) // above the former 32K-rune refusal
+		reader := newFakeTaskReader().set("task-bq", TaskSnapshot{QueryPresent: true, Query: query})
 		m := h.newMaterializer(t, WithTaskSnapshotReader(reader))
-		last := h.src.publish(t, spawnEv(h.id, "run-bq", "task-bq", tasks.KindForeground, ""))
+		h.src.publish(t, spawnEv(h.id, "run-bq", "task-bq", tasks.KindForeground, ""))
 		res, err := m.Materialize(context.Background())
-		if err != nil {
-			t.Fatalf("over-bound query = %v, want the event quarantined (nil pass error)", err)
+		if err != nil || res.EventsSkipped != 0 {
+			t.Fatalf("long query: err %v skipped %d, want projected", err, res.EventsSkipped)
 		}
-		if res.Cursor != last.Sequence || res.EventsSkipped != 1 {
-			t.Errorf("cursor %d skipped %d, want %d / 1", res.Cursor, res.EventsSkipped, last.Sequence)
-		}
-		if _, err := h.proj.Get(context.Background(), h.id, "task-bq"); !errors.Is(err, turns.ErrTurnNotFound) {
-			t.Errorf("turn = %v, want ErrTurnNotFound (the refused append wrote nothing, never a truncated query)", err)
+		if row := mustGetRow(t, h, "task-bq"); row.Query.Text != query {
+			t.Errorf("query len = %d, want %d stored at full length", len(row.Query.Text), len(query))
 		}
 	})
 	t.Run("large inline answer projects as-is", func(t *testing.T) {

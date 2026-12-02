@@ -247,7 +247,7 @@ func NeedsIdentityRepair(row TurnRow) bool {
 // component, whether anything changed, and whether the repair flag may
 // be cleared (nothing unavailable remains, or fill.Settle). Complete
 // components are NEVER overwritten. The bounds mirror Append: the query
-// is at most MaxQueryRunes valid UTF-8, the binding provenance is the
+// is valid UTF-8 of any length, the binding provenance is the
 // closed set. Drivers call it inside their write transaction so the
 // rule is single-sourced.
 func ApplyIdentityFill(row TurnRow, fill IdentityFill) (TurnRow, bool, bool, error) {
@@ -255,9 +255,6 @@ func ApplyIdentityFill(row TurnRow, fill IdentityFill) (TurnRow, bool, bool, err
 	if fill.QueryPresent && fill.Query != "" && row.Query.Complete == CompletenessUnavailable {
 		if !utf8.ValidString(fill.Query) {
 			return TurnRow{}, false, false, fmt.Errorf("%w: repair query is not valid UTF-8", ErrInvalidInput)
-		}
-		if utf8.RuneCountInString(fill.Query) > MaxQueryRunes {
-			return TurnRow{}, false, false, fmt.Errorf("%w: repair query exceeds %d runes", ErrInvalidInput, MaxQueryRunes)
 		}
 		at := fill.QueryAt
 		if at.IsZero() {
