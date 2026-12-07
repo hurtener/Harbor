@@ -17,6 +17,11 @@ Two versions move independently in Harbor (RFC §5.3):
 
 ## [Unreleased]
 
+### Fixed
+
+- External provider route validation reuses successful catalog probes for five
+  minutes across Agents using the same route and credential generations.
+
 ## [1.61.2] - 2026-12-01
 
 ### Fixed

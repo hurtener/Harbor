@@ -16,6 +16,22 @@ import (
 	"github.com/hurtener/Harbor/internal/llm/provider"
 )
 
+const (
+	routeProbeTTL      = 5 * time.Minute
+	routeProbeCapacity = 256
+)
+
+type routeProbeKey struct {
+	routeClientPoolKey
+	modelSelector string
+}
+
+type routeProbe struct {
+	done      chan struct{} // Non-nil while the upstream probe is in flight.
+	outcome   provider.Outcome
+	expiresAt time.Time
+}
+
 // ProviderCatalog is the runtime-owned adapter for Harbor's provider-neutral
 // descriptor and model discovery contract. It uses the same Account and
 // Bifrost setup as ordinary LLM execution; it never exposes the resolved key
@@ -28,6 +44,9 @@ type ProviderCatalog struct {
 	mu          sync.RWMutex
 	closed      bool
 	route       llm.ProviderRouteConfig
+
+	probeMu sync.Mutex // Guards probes and coordinates in-flight probes per key.
+	probes  map[routeProbeKey]routeProbe
 }
 
 // NewProviderCatalog constructs a catalog from the exact LLM snapshot used by
@@ -166,7 +185,7 @@ func (c *ProviderCatalog) Descriptors(ctx context.Context) []provider.ProviderDe
 	return c.catalog.Descriptors(ctx)
 }
 
-// Validate executes one bounded runtime-origin provider validation probe.
+// Validate checks provider reachability with a bounded runtime-origin probe.
 func (c *ProviderCatalog) Validate(ctx context.Context, req provider.ValidationRequest) provider.ValidationResult {
 	if c == nil {
 		return provider.ValidationResult{ProviderID: req.ProviderID, Outcome: provider.Outcome{
@@ -186,15 +205,88 @@ func (c *ProviderCatalog) Validate(ctx context.Context, req provider.ValidationR
 			State: provider.SupportUnavailable, Code: "provider_route_unavailable", Message: "external provider route is unavailable",
 		}}
 	}
-	if observation != nil {
-		req.ProviderID, req.ExternalRoute = providerID, true
+	if observation == nil {
+		return c.catalog.Validate(routeCtx, req)
 	}
-	result := c.catalog.Validate(routeCtx, req)
+	req.ProviderID, req.ExternalRoute = providerID, true
+	result := c.validateRouteProbe(routeCtx, req)
 	result.Route = observation
-	if result.Route != nil {
-		result.Route.Ready = result.Outcome.State == provider.SupportSupported || result.Outcome.State == provider.SupportPartial
-	}
+	result.Route.Ready = result.Outcome.State == provider.SupportSupported || result.Outcome.State == provider.SupportPartial
 	return result
+}
+
+// validateRouteProbe is called only after resolving the current request's trusted route.
+func (c *ProviderCatalog) validateRouteProbe(ctx context.Context, req provider.ValidationRequest) provider.ValidationResult {
+	route, _ := llm.ResolvedProviderRouteFrom(ctx)
+	trusted, _ := llm.TrustedProviderRouteFrom(ctx)
+	id, _ := identity.From(ctx)
+	key := routeProbeKey{catalogRoutePoolKey(id.TenantID, trusted.RuntimeID, route), route.ModelSelector}
+	for {
+		c.probeMu.Lock()
+		now := time.Now()
+		if ctx.Err() != nil || !route.ExpiresAt.After(now) {
+			c.probeMu.Unlock()
+			return c.catalog.Validate(ctx, req)
+		}
+		if probe := c.probes[key]; probe.done != nil {
+			c.probeMu.Unlock()
+			select {
+			case <-probe.done:
+				continue
+			case <-ctx.Done():
+				return c.catalog.Validate(ctx, req)
+			}
+		} else if probe.expiresAt.After(now) {
+			c.probeMu.Unlock()
+			return provider.ValidationResult{ProviderID: req.ProviderID, Outcome: probe.outcome}
+		}
+
+		if len(c.probes) >= routeProbeCapacity {
+			var oldestKey routeProbeKey
+			var oldest time.Time
+			for candidate, probe := range c.probes {
+				if probe.done == nil && (oldest.IsZero() || probe.expiresAt.Before(oldest)) {
+					oldestKey, oldest = candidate, probe.expiresAt
+				}
+			}
+			if oldest.IsZero() {
+				c.probeMu.Unlock()
+				return c.catalog.Validate(ctx, req)
+			}
+			delete(c.probes, oldestKey)
+		}
+		if c.probes == nil {
+			c.probes = make(map[routeProbeKey]routeProbe)
+		}
+		done := make(chan struct{})
+		c.probes[key] = routeProbe{done: done}
+		c.probeMu.Unlock()
+
+		result := c.catalog.Validate(ctx, req)
+		c.probeMu.Lock()
+		if ctx.Err() == nil && (result.Outcome.State == provider.SupportSupported || result.Outcome.Code == "provider_empty_catalog") {
+			c.probes[key] = routeProbe{outcome: result.Outcome, expiresAt: time.Now().Add(routeProbeTTL)}
+		} else {
+			delete(c.probes, key)
+		}
+		close(done)
+		c.probeMu.Unlock()
+		return result
+	}
+}
+
+func catalogRoutePoolKey(tenantID, runtimeID string, route llm.ResolvedProviderRoute) routeClientPoolKey {
+	key := routeClientPoolKey{
+		TenantID: tenantID, RuntimeID: runtimeID, RouteID: route.RouteID,
+		RouteGeneration: route.RouteGeneration, ProviderConnectionID: route.ProviderConnectionID,
+		ProviderConnectionGeneration: route.ProviderConnectionGeneration,
+		CredentialAssetGeneration:    route.CredentialAssetGeneration,
+		Provider:                     route.Provider,
+	}
+	if route.Endpoint != nil {
+		key.EndpointDigest = route.Endpoint.Digest
+	}
+	return key
 }
 
 // Discover executes bounded runtime-origin model discovery.
@@ -333,13 +425,7 @@ func (l *bifrostModelLister) ListModels(ctx context.Context, providerID string, 
 				return provider.ModelPage{}, llm.ErrProviderRouteInvalid
 			}
 			var err error
-			client, release, err = l.routePool.acquire(ctx, routeClientPoolKey{
-				TenantID: id.TenantID, RuntimeID: trusted.RuntimeID, RouteID: route.RouteID,
-				RouteGeneration: route.RouteGeneration, ProviderConnectionID: route.ProviderConnectionID,
-				ProviderConnectionGeneration: route.ProviderConnectionGeneration,
-				CredentialAssetGeneration:    route.CredentialAssetGeneration,
-				Provider:                     route.Provider, EndpointDigest: route.Endpoint.Digest,
-			}, route.Endpoint.Value)
+			client, release, err = l.routePool.acquire(ctx, catalogRoutePoolKey(id.TenantID, trusted.RuntimeID, route), route.Endpoint.Value)
 			if err != nil {
 				return provider.ModelPage{}, err
 			}
