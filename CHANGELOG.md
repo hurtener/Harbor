@@ -17,6 +17,16 @@ Two versions move independently in Harbor (RFC §5.3):
 
 ## [Unreleased]
 
+## [1.61.3] - 2026-12-07
+
+### Fixed
+
+- **Route validation no longer floods the provider.** A runtime with many
+  Agents validated each route once per Agent, one upstream catalog request
+  each, and could exceed a provider's per-key rate limit. A successful probe
+  is now reused for five minutes across Agents on the same route and
+  credential generations; Agent reach is still checked on every request.
+
 ## [1.61.2] - 2026-12-01
 
 ### Fixed
