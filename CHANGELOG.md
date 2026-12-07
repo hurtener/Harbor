@@ -17,6 +17,8 @@ Two versions move independently in Harbor (RFC §5.3):
 
 ## [Unreleased]
 
+## [1.61.3] - 2026-12-07
+
 ### Fixed
 
 - External provider route validation reuses successful catalog probes for five
