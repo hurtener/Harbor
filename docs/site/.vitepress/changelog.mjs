@@ -14,7 +14,7 @@ export const CHANGELOG_PATH = fileURLToPath(new URL("../../../CHANGELOG.md", imp
 /** Longest announcement summary, in characters, before trimming. */
 export const SUMMARY_MAX = 140;
 
-const RELEASED_HEADING = /^## \[(\d+)\.(\d+)\.(\d+)\]\s+—\s+(\d{4}-\d{2}-\d{2})\s*$/;
+const RELEASED_HEADING = /^## \[(\d+)\.(\d+)\.(\d+)\]\s+[—-]\s+(\d{4}-\d{2}-\d{2})\s*$/;
 
 /** Strip inline markdown and decision references from a lead phrase. */
 function plain(text) {

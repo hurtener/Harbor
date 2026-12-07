@@ -21,8 +21,11 @@ Two versions move independently in Harbor (RFC §5.3):
 
 ### Fixed
 
-- External provider route validation reuses successful catalog probes for five
-  minutes across Agents using the same route and credential generations.
+- **Route validation no longer floods the provider.** A runtime with many
+  Agents validated each route once per Agent, one upstream catalog request
+  each, and could exceed a provider's per-key rate limit. A successful probe
+  is now reused for five minutes across Agents on the same route and
+  credential generations; Agent reach is still checked on every request.
 
 ## [1.61.2] - 2026-12-01
 
