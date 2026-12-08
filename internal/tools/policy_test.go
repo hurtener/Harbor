@@ -286,3 +286,21 @@ func TestRunWithPolicy_PanicRecovery(t *testing.T) {
 		t.Errorf("expected error mentioning panic, got: %v", err)
 	}
 }
+
+// An explicitly empty RetryOn with every other field unset — exactly what
+// `max_attempts: 1` projects to — is a real setting: one attempt. It used to
+// read as the zero policy and fall back wholesale to the default four.
+func TestRunWithPolicy_ExplicitEmptyRetryOnAlone_OneAttempt(t *testing.T) {
+	var calls atomic.Int64
+	_, err := tools.RunWithPolicy(context.Background(), json.RawMessage(`{}`),
+		func(context.Context, json.RawMessage) (tools.ToolResult, error) {
+			calls.Add(1)
+			return tools.ToolResult{}, errors.New("connection reset")
+		}, nil, nil, tools.ToolPolicy{RetryOn: []tools.ErrorClass{}})
+	if err == nil {
+		t.Fatal("want the transient failure surfaced")
+	}
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("invocations = %d, want 1", got)
+	}
+}

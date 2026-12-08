@@ -1954,6 +1954,15 @@ code (`code`, or a string `error` when `code` is absent), and no explicit
 `tool_domain`); its lifecycle class always reports `unclassified`. Never
 derived from the error text. D-410 (2026-12-08 amendment).
 
+**Repeat guard** — the dispatcher check that answers a `CallTool` from
+the run's own trajectory instead of invoking it, when the identical call
+(same tool, canonically equal arguments) already failed earlier in the
+run with a permanent MCP class other than `authorization`, and no step
+since could have changed the outcome (a non-read-only tool call, a
+non-tool decision, applied steering, or an earlier-run step). The result
+is `ErrRepeatedToolFailure` with the original typed class and zero
+attempts. D-522.
+
 **Operator skill pack** — a durable, revisioned, per-agent skill source
 selected by agent configuration and composed with caller-owned skills at run
 start. The agent is not an isolation principal. D-411.

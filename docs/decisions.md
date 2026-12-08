@@ -17878,3 +17878,47 @@ existing agent-config contract. `runtime.info` advertises
 without rebuilding its system prompt or restarting the Runtime.
 
 **Cross-references:** D-367, D-387.
+
+## D-522 — A run does not resend a call that already failed permanently
+
+**Decision.** Before a single `CallTool` is invoked, the dispatcher reads
+the run's own trajectory. If the same tool with canonically equal
+arguments (key order, whitespace and number spelling ignored) already
+failed in this run with a permanent MCP result class (`invalid_argument`,
+`validation`, `not_found`, `conflict` or `tool_domain`, including an
+unclassified result made `tool_domain` by
+`tools.mcp_unclassified_error_class`), and no step since could have
+changed the outcome, the call is not sent. The run gets
+`ErrRepeatedToolFailure` ("this exact call already failed in this run and
+was not sent again") wrapping the same typed MCP class, with a terminal
+policy projection of zero attempts and the original policy class. The
+observation therefore carries the same classified fields as the first
+failure.
+
+The guard looks backwards from the newest step and stops at the first
+step that could change what the call would see: any tool call that is not
+declared pure or read-only (whatever its outcome), any non-tool decision
+(spawn, await, pause, ...), applied steering or any other step without an
+action, and any step from an earlier run (`Historical`). An
+invalid-decision step is passed over. A later success of the identical
+call also ends it.
+
+**Scope.** `authorization` is never guarded: a re-consent or grant can
+make the identical call succeed. Transient and provider-unavailable
+failures are never guarded. Only single `CallTool` dispatch is guarded;
+`CallParallel` and `Batch` branches are not, and a `CallParallel` step
+ends the scan unless every branch is read-only.
+
+**Why.** After the retry policy gave up on a permanent 404, the planner
+reissued the identical call several times, each reaching the provider.
+Answering from the trajectory spends no provider call on a known outcome
+and tells the model plainly that the call was not sent.
+
+**How.** The executor is a shared compiled artifact (D-025), so it keeps
+no per-run memory: every fact comes from the run's trajectory, which the
+run loop appends to only after the dispatch goroutine is joined. The guard
+forgets whatever the trajectory forgets (compaction, a new run). No tool
+lifecycle event is emitted for a call that was not sent; the step's
+observation reports zero attempts, which is what happened.
+
+**Cross-references:** D-025, D-357, D-410, D-418.
