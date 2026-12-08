@@ -48,7 +48,7 @@ assert_grep_present 'func ActivePlannerCatalogView' \
     'phase 92d: tool-exposure run-start projection present'
 
 # 5. The app->host current-state gate (the asymmetry, D-234).
-assert_grep_present 'func \(a \*AppsAccessor\) gateToolExposure' \
+assert_grep_present 'func \(a \*AppsAccessor\) gateToolConfig' \
     internal/mcpconsole/apps.go \
     'phase 92d: app-call exposure gate present'
 assert_grep_present 'ErrAppToolExposureDenied' \
