@@ -2018,6 +2018,12 @@ func (c *Config) validateTools() error {
 	if err := validateMCPDefaultLoadingMode(c.Tools); err != nil {
 		return err
 	}
+	switch c.Tools.MCPUnclassifiedErrorClass {
+	case "", "transient", "tool_domain":
+	default:
+		return fieldError("tools.mcp_unclassified_error_class",
+			fmt.Sprintf("must be one of [\"transient\", \"tool_domain\"] or empty, got %q", c.Tools.MCPUnclassifiedErrorClass))
+	}
 	// Structural catalog cache bounds. Zero takes the default; a negative
 	// value is a mistake, not "unbounded", and the per-entry cap may not
 	// exceed the total budget.

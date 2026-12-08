@@ -1946,6 +1946,14 @@ provider message, and retained bounded result content survive the runloop's
 step recording and appear in the next ReAct prompt, and a generic step error
 never masks them. D-410.
 
+**Unclassified MCP tool error** — an MCP `IsError` result that carries no
+classification signal: no Harbor contract, no recognized top-level structured
+code (`code`, or a string `error` when `code` is absent), and no explicit
+`retryable` flag. Its retryability is the deployment's
+`tools.mcp_unclassified_error_class` (`transient` by default, or
+`tool_domain`); its lifecycle class always reports `unclassified`. Never
+derived from the error text. D-410 (2026-12-08 amendment).
+
 **Operator skill pack** — a durable, revisioned, per-agent skill source
 selected by agent configuration and composed with caller-owned skills at run
 start. The agent is not an isolation principal. D-411.

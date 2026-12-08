@@ -1210,6 +1210,8 @@ func assembleCatalogBand(ctx context.Context, cfg *config.Config, opts Options, 
 			ArtifactEgressMaxBytes: egressMaxBytes,
 			// The deployment's driver-default loading mode for MCP tools.
 			DefaultLoading: tools.LoadingMode(cfg.Tools.MCPDefaultLoadingMode),
+			// The deployment's fallback class for an unclassified isError result.
+			UnclassifiedErrorClass: cfg.Tools.MCPUnclassifiedErrorClass,
 		}); err != nil {
 			return fmt.Errorf("mcp[%s]: %w", ms.Name, err)
 		}

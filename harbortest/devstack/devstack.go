@@ -904,6 +904,7 @@ func assembleWith(ctx context.Context, cfg *config.Config, opts AssembleOpts) (*
 				resolveDevIdentity(opts), stack.OAuthProviders, stack.OAuthProviderSet, mcpToolCtx,
 				serve.WithArtifactStore(stack.Artifacts),
 				serve.WithDefaultLoading(tools.LoadingMode(cfg.Tools.MCPDefaultLoadingMode)),
+				serve.WithUnclassifiedErrorClass(cfg.Tools.MCPUnclassifiedErrorClass),
 				// The same CURRENT-boot-policy gates production threads: the
 				// fail-closed stdio allowlist and the credential-injection opt-in,
 				// re-applied at every run-start re-attach.

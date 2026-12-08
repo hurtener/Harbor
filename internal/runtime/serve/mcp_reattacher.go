@@ -305,6 +305,9 @@ func (a *MCPConnectionAttacher) reattachAttachDeps(owner toolauth.Owner, closers
 		// The deployment's MCP loading default, carried like the add path so
 		// a restart re-attach loads the server's tools identically.
 		DefaultLoading: a.defaultLoading,
+		// The deployment's unclassified-error fallback, carried like the add
+		// path so a restart re-attach classifies tool errors identically.
+		UnclassifiedErrorClass: a.unclassifiedErrorClass,
 	}
 }
 

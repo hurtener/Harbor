@@ -92,6 +92,59 @@ func NewMCPToolResultErrorClassification(class MCPToolErrorClass, message string
 	return &MCPToolResultError{Class: class, Message: boundMCPErrorMessage(message), Recognized: recognized}
 }
 
+// NewUnclassifiedMCPToolResultError constructs the error for an IsError
+// result that carried no usable classification. It stays honestly
+// unrecognized (lifecycle projection reports "unclassified"), while its
+// class — and therefore its retry behavior — is the deployment's
+// configured fallback: MCPToolErrorTransient (the legacy default, retried
+// under the policy) or MCPToolErrorToolDomain (permanent for the unchanged
+// invocation). Any other fallback value resolves to transient.
+func NewUnclassifiedMCPToolResultError(fallback MCPToolErrorClass, message string) error {
+	if fallback != MCPToolErrorToolDomain {
+		fallback = MCPToolErrorTransient
+	}
+	return &MCPToolResultError{Class: fallback, Message: boundMCPErrorMessage(message), Recognized: false}
+}
+
+// MCPResultHasClassificationSignal reports whether an unclassified IsError
+// result still carried a provider signal that the unclassified fallback
+// must not override: a Harbor-namespaced contract (malformed, or naming a
+// class this build does not know) in metadata or structured content, or an
+// explicit top-level `retryable` flag in structured content. Such results
+// keep the legacy transient fallback whatever the configured fallback is,
+// so an operator's opt-in never turns a provider's own retry signal or a
+// future contract into a permanent failure.
+func MCPResultHasClassificationSignal(metadata map[string]any, structured any) bool {
+	if _, ok := metadata[MCPResultErrorNamespace]; ok {
+		return true
+	}
+	object, ok := structured.(map[string]any)
+	if !ok {
+		return false
+	}
+	if _, ok := object[MCPResultErrorNamespace]; ok {
+		return true
+	}
+	_, ok = object["retryable"]
+	return ok
+}
+
+// ResolveMCPUnclassifiedErrorClass maps the deployment setting
+// (`tools.mcp_unclassified_error_class`) onto the fallback class: "" and
+// "transient" → MCPToolErrorTransient; "tool_domain" →
+// MCPToolErrorToolDomain. It reports false for any other value so the
+// config validator and the driver reject it loudly.
+func ResolveMCPUnclassifiedErrorClass(setting string) (MCPToolErrorClass, bool) {
+	switch setting {
+	case "", string(MCPToolErrorTransient):
+		return MCPToolErrorTransient, true
+	case string(MCPToolErrorToolDomain):
+		return MCPToolErrorToolDomain, true
+	default:
+		return "", false
+	}
+}
+
 func isMCPToolErrorClass(class MCPToolErrorClass) bool {
 	switch class {
 	case MCPToolErrorInvalidArgument, MCPToolErrorValidation,
@@ -146,7 +199,7 @@ func mcpStructuredErrorCode(object map[string]any, providerText string) (MCPTool
 			return MCPToolErrorTransient, "", false
 		}
 	}
-	code, ok := object["code"].(string)
+	code, ok := mcpStructuredCodeField(object)
 	if !ok {
 		return MCPToolErrorTransient, "", false
 	}
@@ -166,6 +219,22 @@ func mcpStructuredErrorCode(object map[string]any, providerText string) (MCPTool
 		return MCPToolErrorTransient, "", false
 	}
 	return class, mcpCodeMessage(code, providerText, ""), true
+}
+
+// mcpStructuredCodeField reads the top-level structured error code. `code`
+// is the canonical key; a server that publishes no `code` key at all may
+// instead carry its code as a string under `error` (the
+// `{"error": "not_found", "message": ...}` shape). A present `code` always
+// wins, even when it is not a string, so the alternate key can never give
+// an explicitly malformed code a different meaning. Both keys feed the same
+// closed code set.
+func mcpStructuredCodeField(object map[string]any) (string, bool) {
+	if raw, exists := object["code"]; exists {
+		code, ok := raw.(string)
+		return code, ok
+	}
+	code, ok := object["error"].(string)
+	return code, ok
 }
 
 // documentTooLargeGuidance is the fixed repair hint appended to a

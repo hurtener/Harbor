@@ -1539,6 +1539,24 @@ type ToolsConfig struct {
 	// every authority / approval gate. Optional. Restart-required.
 	MCPDefaultLoadingMode string `yaml:"mcp_default_loading_mode,omitempty"`
 
+	// MCPUnclassifiedErrorClass is the deployment-wide class given to an MCP
+	// `isError` tool result that carries no classification signal — no
+	// Harbor `_meta.harbor.error` / `structuredContent.harbor.error`
+	// contract, no recognized top-level structured code, and no explicit
+	// `retryable` flag. Such a result is a tool execution error meant for
+	// the model, not a transport failure.
+	//
+	// "" or "transient" (the default) keeps the legacy behavior: the result
+	// is retried under the tool's policy (`max_attempts`, default 4
+	// attempts). "tool_domain" makes it permanent for the unchanged
+	// invocation: one attempt, and the error reaches the planner at once.
+	// Either way the terminal lifecycle class still reports "unclassified".
+	// A result with a malformed or unknown Harbor contract, or an explicit
+	// `retryable` flag, keeps the transient class whatever this says.
+	// Applies to boot-declared and runtime-attached servers alike.
+	// Optional. Restart-required.
+	MCPUnclassifiedErrorClass string `yaml:"mcp_unclassified_error_class,omitempty"`
+
 	// MCPAppRenderAdmission is the narrow operator-facing switch for the
 	// HA-56 fresh render-admission surface (the opt-in
 	// `request_render_admission` `ui://` read authority that lets a

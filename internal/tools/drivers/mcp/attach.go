@@ -139,6 +139,11 @@ type AttachDeps struct {
 	// `tool_loading_modes` / `server_loading_modes` overrides still apply
 	// over it.
 	DefaultLoading tools.LoadingMode
+	// UnclassifiedErrorClass is the deployment's fallback class for an
+	// IsError tool result with no classification signal
+	// (`tools.mcp_unclassified_error_class`). Empty keeps the legacy
+	// transient class. Optional.
+	UnclassifiedErrorClass string
 }
 
 // ErrPreparationAuthRequired marks a private MCP prepare that observed a
@@ -441,6 +446,7 @@ func Prepare(ctx context.Context, ms config.MCPServerConfig, deps AttachDeps) (*
 		ArtifactEgress:         egressMapping,
 		ArtifactEgressMaxBytes: egressMaxBytes,
 		DefaultLoading:         deps.DefaultLoading,
+		UnclassifiedErrorClass: deps.UnclassifiedErrorClass,
 		// Record any `WWW-Authenticate` OAuth step-up challenge on the
 		// registry state so an operator can inspect the advertised requirement
 		// Best-effort observability — never alters the call.
