@@ -110,7 +110,9 @@ assert_grep_present 'RunCompletionPayloadFormatVersion = 1' \
     'phase 150: the RunCompletionPayload format_version is pinned to 1'
 
 # Both run-loop driver twins resolve the hook via the ONE shared projection.
-assert_grep_present 'projection.ActiveRunCompletionHook' \
+# The production driver resolves the hook together with the run's tool views
+# through the one shared projection.
+assert_grep_present 'projection\.ActiveRunToolViews' \
     internal/runtime/serve/runloop.go \
     'phase 150: the production driver resolves the hook via the shared projection'
 assert_grep_present 'serve.NewRunLoopDriver' \
