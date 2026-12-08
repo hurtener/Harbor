@@ -161,14 +161,18 @@ func (p ToolPolicy) resolved() ToolPolicy {
 	return out
 }
 
-// isZero reports whether p is the zero value across every field.
+// isZero reports whether p is the zero value across every field. An
+// explicitly empty, non-nil RetryOn ("retry on nothing" — what
+// `max_attempts: 1` projects to) is a setting, not the zero value: treating
+// it as unset would replace the whole policy with DefaultPolicy and turn a
+// one-attempt policy back into four attempts.
 func (p ToolPolicy) isZero() bool {
 	return p.TimeoutMS == 0 &&
 		p.MaxRetries == 0 &&
 		p.BackoffBase == 0 &&
 		p.BackoffMult == 0 &&
 		p.BackoffMax == 0 &&
-		len(p.RetryOn) == 0 &&
+		p.RetryOn == nil &&
 		p.Validate == ""
 }
 

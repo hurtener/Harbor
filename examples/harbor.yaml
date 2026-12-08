@@ -1161,6 +1161,18 @@ tools:
   #
   # mcp_artifact_egress_max_bytes: 4194304   # 4 MiB
 
+  # mcp_unclassified_error_class — how an MCP `isError` tool result with NO
+  # classification signal is retried. A classified result carries the Harbor
+  # contract (`_meta.harbor.error`) or a recognized structured code
+  # (`structuredContent.code`, or a string `structuredContent.error`); one
+  # that only carries text is unclassified, and Harbor never reads the text.
+  #   transient (default) — retried under the tool policy (default 4 attempts).
+  #   tool_domain         — one attempt; the error reaches the planner at once.
+  # An explicit `structuredContent.retryable` flag or an unknown Harbor
+  # contract keeps the transient class either way. Restart-required.
+  #
+  # mcp_unclassified_error_class: tool_domain
+
 distributed:
   # MessageBus driver — Harbor's at-least-once cross-worker fan-out
   # edge. One of:

@@ -155,3 +155,88 @@ func TestMCPResultErrorClassification_StructuredCodeKeepsProviderText(t *testing
 		t.Fatalf("provider text must not classify: %q %v", message, ok)
 	}
 }
+
+// A provider that publishes its code as a string under "error" (and no
+// "code" key) is classified by the same closed set; a present "code"
+// always wins, and an "error" outside the set keeps the fallback.
+func TestMCPResultErrorClassification_ErrorKeyCarriesCode(t *testing.T) {
+	for _, tc := range []struct {
+		structured map[string]any
+		class      MCPToolErrorClass
+		ok         bool
+	}{
+		{map[string]any{"error": "not_found", "message": "The resource could not be found."}, MCPToolErrorNotFound, true},
+		{map[string]any{"error": "invalid_argument"}, MCPToolErrorInvalidArgument, true},
+		{map[string]any{"error": "not_found", "retryable": true}, MCPToolErrorTransient, false},
+		{map[string]any{"error": "invalid_input"}, MCPToolErrorTransient, false},
+		{map[string]any{"error": "permission_denied"}, MCPToolErrorTransient, false},
+		{map[string]any{"code": "future_code", "error": "not_found"}, MCPToolErrorTransient, false},
+		{map[string]any{"code": 404, "error": "not_found"}, MCPToolErrorTransient, false},
+		{map[string]any{"code": "invalid_argument", "error": "not_found"}, MCPToolErrorInvalidArgument, true},
+	} {
+		class, _, ok := MCPResultErrorClassification(nil, tc.structured, "")
+		if class != tc.class || ok != tc.ok {
+			t.Fatalf("%#v classification = %q, %v, want %q, %v", tc.structured, class, ok, tc.class, tc.ok)
+		}
+	}
+}
+
+func TestNewUnclassifiedMCPToolResultError_FallbackClass(t *testing.T) {
+	for _, tc := range []struct {
+		fallback MCPToolErrorClass
+		want     MCPToolErrorClass
+		retry    ErrorClass
+	}{
+		{MCPToolErrorTransient, MCPToolErrorTransient, ErrClassTransient},
+		{MCPToolErrorToolDomain, MCPToolErrorToolDomain, ErrClassPermanent},
+		{MCPToolErrorNotFound, MCPToolErrorTransient, ErrClassTransient},
+		{"", MCPToolErrorTransient, ErrClassTransient},
+	} {
+		err := NewUnclassifiedMCPToolResultError(tc.fallback, "not_found: The resource could not be found.")
+		var typed *MCPToolResultError
+		if !errors.As(err, &typed) || typed.Class != tc.want || typed.Recognized {
+			t.Fatalf("fallback %q: error = %#v, want unrecognized %q", tc.fallback, err, tc.want)
+		}
+		if got := ClassifyError(err, false); got != tc.retry {
+			t.Fatalf("fallback %q: retry class = %q, want %q", tc.fallback, got, tc.retry)
+		}
+		if got := policyProjectionClass(err, ErrClassPermanent); got != "unclassified" {
+			t.Fatalf("fallback %q: projection = %q, want unclassified", tc.fallback, got)
+		}
+	}
+}
+
+func TestMCPResultHasClassificationSignal(t *testing.T) {
+	for _, tc := range []struct {
+		meta       map[string]any
+		structured any
+		want       bool
+	}{
+		{nil, nil, false},
+		{nil, map[string]any{"error": "permission_denied"}, false},
+		{nil, map[string]any{"retryable": false}, true},
+		{nil, map[string]any{"retryable": true}, true},
+		{nil, map[string]any{MCPResultErrorNamespace: "malformed"}, true},
+		{map[string]any{MCPResultErrorNamespace: "malformed"}, nil, true},
+		{map[string]any{"other": 1}, "not an object", false},
+	} {
+		if got := MCPResultHasClassificationSignal(tc.meta, tc.structured); got != tc.want {
+			t.Fatalf("signal(%#v, %#v) = %v, want %v", tc.meta, tc.structured, got, tc.want)
+		}
+	}
+}
+
+func TestResolveMCPUnclassifiedErrorClass(t *testing.T) {
+	for setting, want := range map[string]MCPToolErrorClass{
+		"": MCPToolErrorTransient, "transient": MCPToolErrorTransient, "tool_domain": MCPToolErrorToolDomain,
+	} {
+		if got, ok := ResolveMCPUnclassifiedErrorClass(setting); !ok || got != want {
+			t.Fatalf("resolve(%q) = %q, %v", setting, got, ok)
+		}
+	}
+	for _, bad := range []string{"not_found", "permanent", "TRANSIENT"} {
+		if _, ok := ResolveMCPUnclassifiedErrorClass(bad); ok {
+			t.Fatalf("resolve(%q) accepted", bad)
+		}
+	}
+}

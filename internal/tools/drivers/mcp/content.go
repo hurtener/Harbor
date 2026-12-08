@@ -618,12 +618,24 @@ func cloneBytes(data []byte) []byte {
 // lowerCallToolResult converts an mcpsdk.CallToolResult into a
 // Harbor-shaped MCPToolValue plus the IsError signal lifted into a
 // returned error. `IsError == true` is mapped to ErrMCPToolError
-// wrapping the rendered text body, so the policy classifier sees a
-// retryable transient error class by default (the operator can
-// override via ToolPolicy.RetryOn).
+// wrapping the rendered text body. A result with no classification
+// signal gets the legacy retryable transient class here; the provider
+// path uses lowerCallToolResultWith to apply the deployment's
+// `tools.mcp_unclassified_error_class`.
 //
 // Concurrent reuse: pure function; no shared state.
 func lowerCallToolResult(res *mcpsdk.CallToolResult) (MCPToolValue, error) {
+	return lowerCallToolResultWith(res, tools.MCPToolErrorTransient)
+}
+
+// lowerCallToolResultWith is lowerCallToolResult with the deployment's
+// fallback class for an IsError result that carries no classification
+// signal at all (`tools.mcp_unclassified_error_class`). A result that
+// carries a signal the fallback must not override (an unrecognized Harbor
+// contract, an explicit `retryable` flag) keeps the legacy transient class.
+//
+// Concurrent reuse: pure function; no shared state.
+func lowerCallToolResultWith(res *mcpsdk.CallToolResult, unclassified tools.MCPToolErrorClass) (MCPToolValue, error) {
 	if res == nil {
 		return MCPToolValue{}, nil
 	}
@@ -702,14 +714,23 @@ func lowerCallToolResult(res *mcpsdk.CallToolResult) (MCPToolValue, error) {
 	}
 	value.Text = strings.Join(texts, "")
 	if res.IsError {
-		class, message, ok := tools.MCPResultErrorClassification(map[string]any(res.Meta), res.StructuredContent, value.Text)
-		if !ok {
+		meta := map[string]any(res.Meta)
+		class, message, ok := tools.MCPResultErrorClassification(meta, res.StructuredContent, value.Text)
+		var err error
+		if ok {
+			err = tools.NewMCPToolResultErrorClassification(class, message, true)
+		} else {
 			// Legacy MCP results have only IsError and human-readable content.
 			// Preserve that content in the lowered value, but never classify it
-			// by parsing its text.
-			message = value.Text
+			// by parsing its text: the class is the deployment's configured
+			// fallback, unless the result carried a provider signal the
+			// fallback must not override.
+			fallback := unclassified
+			if tools.MCPResultHasClassificationSignal(meta, res.StructuredContent) {
+				fallback = tools.MCPToolErrorTransient
+			}
+			err = tools.NewUnclassifiedMCPToolResultError(fallback, value.Text)
 		}
-		err := tools.NewMCPToolResultErrorClassification(class, message, ok)
 		var typed *tools.MCPToolResultError
 		if errors.As(err, &typed) {
 			typed.Result = tools.ToolResult{Value: value}

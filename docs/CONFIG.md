@@ -2786,6 +2786,34 @@ tools:
   mcp_default_loading_mode: deferred
 ```
 
+### tools.mcp_unclassified_error_class
+
+The class Harbor gives an MCP `isError` tool result that carries no
+classification signal, for every MCP connection (boot-declared and
+runtime-attached alike). A result is classified when it carries the Harbor
+contract (`_meta.harbor.error` or `structuredContent.harbor.error`) or a
+recognized top-level structured code (`structuredContent.code`, or a string
+`structuredContent.error` when `code` is absent — `invalid_argument`,
+`validation_failed`, `forbidden_scope`, `scope_blocked`, `scope_mismatch`,
+`not_found`, `document_too_large`). Anything else — typically a server that
+flattens its handler error to text — is unclassified. Harbor never guesses a
+class from the error text.
+
+`""` or `transient` (the default) keeps the legacy behavior: the result is
+retried under the tool's policy (default 4 attempts). `tool_domain` makes it
+permanent for the unchanged invocation: one attempt, and the provider's text
+reaches the planner at once. The terminal lifecycle class reports
+`unclassified` either way. A result carrying a malformed or unknown Harbor
+contract, or an explicit `structuredContent.retryable` flag, keeps the
+transient class whatever this says, so a provider's own retry signal is
+never overridden. Transport and JSON-RPC failures are unaffected.
+Restart-required.
+
+```yaml
+tools:
+  mcp_unclassified_error_class: tool_domain
+```
+
 ### tools.mcp_add_connection
 
 Gates the admin-driven runtime add of a NEW MCP server connection over the

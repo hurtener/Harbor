@@ -171,6 +171,13 @@ type MCPConnectionAttacher struct {
 	// so a runtime-added server loads exactly like a boot-declared one.
 	// Zero leaves the driver on tools.LoadingAlways. Set once at construction.
 	defaultLoading tools.LoadingMode
+	// unclassifiedErrorClass is the deployment's
+	// `tools.mcp_unclassified_error_class`, carried into every connection
+	// this attacher wires (add and re-attach) so a runtime-added server
+	// classifies an unclassified isError result exactly like a
+	// boot-declared one. Empty keeps the legacy transient class. Set once
+	// at construction.
+	unclassifiedErrorClass string
 	// artifactStore is the runtime's identity-scoped store used by MCP typed
 	// content materialization. Set once and carried through both attach doors.
 	artifactStore artifacts.ArtifactStore
@@ -258,6 +265,15 @@ type reattachState struct {
 // Validated at boot by the config validator; the driver re-validates.
 func WithDefaultLoading(mode tools.LoadingMode) MCPAttacherOption {
 	return func(a *MCPConnectionAttacher) { a.defaultLoading = mode }
+}
+
+// WithUnclassifiedErrorClass sets the deployment's fallback class for an
+// unclassified MCP isError result (`tools.mcp_unclassified_error_class`)
+// the attacher carries into every connection it wires, on both the add
+// and the restart re-attach door. Validated at boot by the config
+// validator; the driver re-validates.
+func WithUnclassifiedErrorClass(class string) MCPAttacherOption {
+	return func(a *MCPConnectionAttacher) { a.unclassifiedErrorClass = class }
 }
 
 // WithArtifactEgressMaxBytes sets the egress-substitution ceiling the
@@ -463,6 +479,7 @@ func (a *MCPConnectionAttacher) PrepareConnection(ctx context.Context, req agent
 		// unbounded one.
 		ArtifactEgressMaxBytes: a.artifactEgressMaxBytes,
 		DefaultLoading:         a.defaultLoading,
+		UnclassifiedErrorClass: a.unclassifiedErrorClass,
 	})
 	if err != nil {
 		release()

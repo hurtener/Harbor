@@ -495,6 +495,14 @@ func (e *toolExecutor) callTool(ctx context.Context, rc planner.RunContext, d pl
 	if err := tools.CheckInvocationFence(ctx); err != nil {
 		return nil, nil, err
 	}
+	// The identical call already failed permanently in this run and nothing
+	// since could change that: answer from the run's own trajectory rather
+	// than spending another provider call on a known outcome.
+	if repeated := e.repeatedPermanentFailure(ctx, rc, d); repeated != nil {
+		e.logger.Info("dispatch: repeated failed tool call not sent again",
+			slog.String("tool", d.Tool))
+		return nil, nil, repeated
+	}
 	result, err := desc.Invoke(ctx, d.Args)
 	if err != nil {
 		e.logger.Warn("dispatch: tool invoke failed",

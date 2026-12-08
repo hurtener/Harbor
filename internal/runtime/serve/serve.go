@@ -1063,6 +1063,7 @@ func Boot(ctx context.Context, opts Options) (*Handle, error) {
 			// bounded identically to one declared in YAML.
 			WithArtifactEgressMaxBytes(cfg.Tools.ResolvedMCPArtifactEgressMaxBytes()),
 			WithDefaultLoading(tools.LoadingMode(cfg.Tools.MCPDefaultLoadingMode)),
+			WithUnclassifiedErrorClass(cfg.Tools.MCPUnclassifiedErrorClass),
 			WithReattachGates(MCPAddStdioAllowlist(cfg),
 				cfg.Tools.AllowWireInjection || toolauth.AllowWireInjectionCaptured()))
 		closers = append(closers, attacher.Close)

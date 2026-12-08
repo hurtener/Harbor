@@ -76,8 +76,12 @@ assert_grep_present 'dispatch\.NewToolExecutor' "internal/runtime/assemble/assem
     "the assembly wires the promoted executor (110a / D-194 via D-197)"
 assert_grep_present 'Executor:\s*core\.Executor' "harbortest/devstack/devstack.go" \
     "devstack consumes the assembly's executor (110a / D-194 via D-197)"
-assert_grep_present 'tools\.NewPlannerView' "internal/runtime/serve/runloop.go" \
+# The driver resolves the run's catalog view (built on tools.NewPlannerView)
+# through the shared projection, together with the completion hook.
+assert_grep_present 'projection\.ActiveRunToolViews' "internal/runtime/serve/runloop.go" \
     "devstack wires the promoted catalog view (110a / D-194)"
+assert_grep_present 'tools\.NewPlannerView' "internal/runtime/agentcfg/projection/projection.go" \
+    "the shared projection builds the run's view on the promoted planner view"
 assert_grep_present 'd\.runWithRetainedContext\(runCtx, spec,' "internal/runtime/serve/runloop.go" \
     "devstack and served runs share the retained terminal writeback"
 

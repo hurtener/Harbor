@@ -16,6 +16,12 @@
 //     test can prove the bounded projection (message truncated to
 //     MCPToolErrorMessageLimit; result promoted to an artifact
 //     reference).
+//   - `fail_unclassified` — always returns an IsError carrying ONLY
+//     text (`not_found: The resource could not be found.`), the shape a
+//     server emits when it flattens its handler error to a string; its
+//     class is the deployment's `tools.mcp_unclassified_error_class`.
+//   - `lookup` — annotated read-only; echoes its `message`, so a test can
+//     interleave a call that cannot change what another tool would see.
 //
 // Built only by the integration tests (via `go build` into a tempdir);
 // never shipped in releases.
@@ -118,6 +124,26 @@ func main() {
 			strings.Repeat("z", 40000)+" MCP_RAW_TAIL_SENTINEL_88",
 			nil,
 		), nil, nil
+	})
+
+	mcp.AddTool(server, &mcp.Tool{
+		Name:        "fail_unclassified",
+		Description: "Always fails with an IsError result that carries only text.",
+	}, func(_ context.Context, _ *mcp.CallToolRequest, _ any) (*mcp.CallToolResult, any, error) {
+		return &mcp.CallToolResult{
+			Content: []mcp.Content{&mcp.TextContent{Text: "not_found: The resource could not be found."}},
+			IsError: true,
+		}, nil, nil
+	})
+
+	mcp.AddTool(server, &mcp.Tool{
+		Name:        "lookup",
+		Description: "Read-only: echo the provided message verbatim.",
+		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
+	}, func(_ context.Context, _ *mcp.CallToolRequest, args echoArgs) (*mcp.CallToolResult, any, error) {
+		return &mcp.CallToolResult{
+			Content: []mcp.Content{&mcp.TextContent{Text: args.Message}},
+		}, nil, nil
 	})
 
 	if err := server.Run(context.Background(), &mcp.StdioTransport{}); err != nil {

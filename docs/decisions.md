@@ -12607,6 +12607,8 @@ The classification expresses, at minimum:
 
 **Governance amendment — planner-replay closure (HA-54; same decision, no new phase or decision).** **Status:** Shipped (v1.28). A confirmed gap: the classified outcome must survive the runloop's step recording and appear in the actual next ReAct prompt. The typed class, the retry-policy outcome, the bounded provider message, and the retained bounded MCP result content are preserved through step recording; a generic `Step.Error` never masks the richer classified `LLMObservation`; legacy unstructured errors may render a generic safe fallback; and canonical task/tool events agree with the planner observation on the terminal error. Full-path acceptance (binding): `IsError` → typed classification → retry policy → runloop → the actual next ReAct prompt end to end; a permanent class invokes exactly once; a typed deterministic failure in the `revision_conflict` shape is permanent for the unchanged invocation and carries the current revision in its bounded message for reread/retry; a retryable provider failure uses the configured policy. Raw arguments, secrets, and unbounded output never enter the observation or the prompt. Acceptance and test ownership: the runloop step-recording surface (`internal/runtime/steering/runloop.go`), the ReAct renderer (`internal/planner/react/prompt.go`), and the full-path replay test (`test/integration/mcp_failure_replay_test.go`). The amendment shipped with the v1.28 wave: runloop step recording preserves the classified observation, the ReAct renderer surfaces it in the next prompt with raw arguments redacted on every failed-replay shape, and the full-path replay test proves the end-to-end contract.
 
+**Compatibility amendment — alternate code key and the unclassified fallback setting (2026-12-08).** Two widenings of the documented fallback; the explicit contract, policy shell and replay path stay shared. (1) When a structured `IsError` result has no top-level `code` key, a string top-level `error` is read as the code, against the same closed set (the `{"error": "not_found", "message": ...}` shape real Graph-backed servers emit). A present `code` always wins, including a non-string one, so the alternate key can never give a malformed code a different meaning; a non-string `error` is ignored. (2) A deployment-wide `tools.mcp_unclassified_error_class` selects the class of an `IsError` result with **no classification signal**: `transient` (default; the legacy retried fallback, unchanged) or `tool_domain` (permanent for the unchanged invocation). It is an operator opt-in, never a guess: a result carrying a malformed or unknown Harbor contract, or an explicit top-level `retryable` flag, keeps the transient fallback whatever the setting says, so a provider's own signal or a future contract is never turned permanent. No text participates. The error stays unrecognized, so the terminal lifecycle class still reports `unclassified`; only its retryability follows the setting. It is one deployment-wide value threaded identically into boot attach, the runtime add door and restart re-attach — not a per-server override. Motivation: a server that flattens its typed handler error to text (`not_found: The resource could not be found.`) burned the full attempt budget on a permanent 404 for every call. Tests: `internal/tools/mcp_error_test.go`, `internal/tools/drivers/mcp/unclassified_error_test.go` (real SDK transport, provider-shaped JSON), `internal/runtime/serve/mcp_unclassified_error_test.go` (add door against a real HTTP MCP server + re-attach carry), `internal/config/mcp_unclassified_error_class_test.go`.
+
 **Non-goals.** No per-server retry-policy override, no redefinition of MCP's `isError` boolean, and no consumer-specific exception — Harbor provides one reusable typed reliability seam for every MCP server.
 
 **Wire consequence.** Additive classification extension; `ProtocolVersion` remains `0.1.0`. If the extension reaches the Protocol surface it triggers the full D-223/D-209 lockstep; a transport-internal shape carries none.
@@ -17876,3 +17878,47 @@ existing agent-config contract. `runtime.info` advertises
 without rebuilding its system prompt or restarting the Runtime.
 
 **Cross-references:** D-367, D-387.
+
+## D-522 — A run does not resend a call that already failed permanently
+
+**Decision.** Before a single `CallTool` is invoked, the dispatcher reads
+the run's own trajectory. If the same tool with canonically equal
+arguments (key order, whitespace and number spelling ignored) already
+failed in this run with a permanent MCP result class (`invalid_argument`,
+`validation`, `not_found`, `conflict` or `tool_domain`, including an
+unclassified result made `tool_domain` by
+`tools.mcp_unclassified_error_class`), and no step since could have
+changed the outcome, the call is not sent. The run gets
+`ErrRepeatedToolFailure` ("this exact call already failed in this run and
+was not sent again") wrapping the same typed MCP class, with a terminal
+policy projection of zero attempts and the original policy class. The
+observation therefore carries the same classified fields as the first
+failure.
+
+The guard looks backwards from the newest step and stops at the first
+step that could change what the call would see: any tool call that is not
+declared pure or read-only (whatever its outcome), any non-tool decision
+(spawn, await, pause, ...), applied steering or any other step without an
+action, and any step from an earlier run (`Historical`). An
+invalid-decision step is passed over. A later success of the identical
+call also ends it.
+
+**Scope.** `authorization` is never guarded: a re-consent or grant can
+make the identical call succeed. Transient and provider-unavailable
+failures are never guarded. Only single `CallTool` dispatch is guarded;
+`CallParallel` and `Batch` branches are not, and a `CallParallel` step
+ends the scan unless every branch is read-only.
+
+**Why.** After the retry policy gave up on a permanent 404, the planner
+reissued the identical call several times, each reaching the provider.
+Answering from the trajectory spends no provider call on a known outcome
+and tells the model plainly that the call was not sent.
+
+**How.** The executor is a shared compiled artifact (D-025), so it keeps
+no per-run memory: every fact comes from the run's trajectory, which the
+run loop appends to only after the dispatch goroutine is joined. The guard
+forgets whatever the trajectory forgets (compaction, a new run). No tool
+lifecycle event is emitted for a call that was not sent; the step's
+observation reports zero attempts, which is what happened.
+
+**Cross-references:** D-025, D-357, D-410, D-418.

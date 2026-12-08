@@ -435,7 +435,7 @@ func (a *AppsAccessor) CallToolAdmitted(ctx context.Context, serverID, resourceU
 	agentID, ok := tools.EffectiveAgentConfigFrom(ctx)
 	if !ok {
 		// Compatibility for direct pre-v1.26.11 embedders, mirroring
-		// gateToolExposure: production Protocol dispatch always seats the
+		// gateToolConfig: production Protocol dispatch always seats the
 		// reach-admitted effective agent.
 		agentID = a.agentID
 	}

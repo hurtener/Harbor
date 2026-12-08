@@ -50,10 +50,14 @@ func mcpFailureConfig(t *testing.T, llmServerURL, binPath string, toolPolicies m
 	return cfg
 }
 
+// mcpRunMaxWait bounds how long an MCP integration run may take to reach
+// a terminal status.
+const mcpRunMaxWait = 20 * time.Second
+
 // mcpSpawnAndRun spawns a foreground task with the given goal, waits for
 // it to reach a terminal status, and returns its task id (the key the
 // RunLoopDriver stores the trajectory under).
-func mcpSpawnAndRun(t *testing.T, stack *devstack.DevStack, goal string, maxWait time.Duration) tasks.TaskID {
+func mcpSpawnAndRun(t *testing.T, stack *devstack.DevStack, goal string) tasks.TaskID {
 	t.Helper()
 	devID := identity.Identity{
 		TenantID:  devstack.DefaultDevTenant,
@@ -72,7 +76,7 @@ func mcpSpawnAndRun(t *testing.T, stack *devstack.DevStack, goal string, maxWait
 	if err != nil {
 		t.Fatalf("Tasks.Spawn: %v", err)
 	}
-	status := waitForTaskTerminal(t, stack, idCtx, h.ID, maxWait)
+	status := waitForTaskTerminal(t, stack, idCtx, h.ID, mcpRunMaxWait)
 	if status != tasks.StatusComplete {
 		t.Fatalf("task %s terminal status = %s, want Complete", h.ID, status)
 	}
@@ -187,7 +191,7 @@ func TestE2E_MCPIsErrorClassificationReplaysIntoNextPrompt(t *testing.T) {
 		toolEvents, cancel := subscribeTerminalToolEvents(t, stack, tools.EventTypeToolFailed)
 		defer cancel()
 
-		taskID := mcpSpawnAndRun(t, stack, "handle the document conflict", 20*time.Second)
+		taskID := mcpSpawnAndRun(t, stack, "handle the document conflict")
 
 		traj := stack.RunLoopDriver.TrajectoryByTaskID(taskID)
 		step := toolStepFromTraj(t, traj, "mcptest_fail_permanent")
@@ -282,7 +286,7 @@ func TestE2E_MCPIsErrorClassificationReplaysIntoNextPrompt(t *testing.T) {
 		toolEvents, cancel := subscribeTerminalToolEvents(t, stack, tools.EventTypeToolPolicyExhausted)
 		defer cancel()
 
-		taskID := mcpSpawnAndRun(t, stack, "ask the flaky upstream tool for a result", 20*time.Second)
+		taskID := mcpSpawnAndRun(t, stack, "ask the flaky upstream tool for a result")
 
 		traj := stack.RunLoopDriver.TrajectoryByTaskID(taskID)
 		step := toolStepFromTraj(t, traj, "mcptest_fail_transient")
@@ -372,7 +376,7 @@ func TestE2E_MCPIsErrorClassificationReplaysIntoNextPrompt(t *testing.T) {
 		toolEvents, cancel := subscribeTerminalToolEvents(t, stack, tools.EventTypeToolFailed)
 		defer cancel()
 
-		taskID := mcpSpawnAndRun(t, stack, "call the noisy failing tool", 20*time.Second)
+		taskID := mcpSpawnAndRun(t, stack, "call the noisy failing tool")
 
 		traj := stack.RunLoopDriver.TrajectoryByTaskID(taskID)
 		step := toolStepFromTraj(t, traj, "mcptest_fail_oversized")

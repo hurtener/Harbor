@@ -1816,8 +1816,10 @@ func buildExecutorErrorPayload(execErr error, result any) map[string]any {
 func executorFailureProjection(err error) (mcpClass string, policyClass string, attempts, budget int) {
 	var mcpErr *tools.MCPToolResultError
 	if errors.As(err, &mcpErr) {
-		// The typed class is always a recognized class: the constructor
-		// coerces an unrecognized provider classification to transient.
+		// The typed class is always a valid class: an unrecognized
+		// provider classification takes the deployment's unclassified
+		// fallback (transient by default, or tool_domain), never a raw
+		// provider string.
 		mcpClass = string(mcpErr.Class)
 	}
 	var policyErr *tools.PolicyError

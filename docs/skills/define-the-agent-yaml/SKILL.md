@@ -171,6 +171,8 @@ tools:
         max_attempts: 4                                # total attempts incl. the first
 ```
 
+An MCP tool that answers `isError` with text only (no Harbor `_meta.harbor.error` contract and no recognized structured code) is retried as transient by default; set `tools.mcp_unclassified_error_class: tool_domain` to give such errors one attempt instead — see `docs/CONFIG.md` › `tools.mcp_unclassified_error_class`.
+
 The planner discovers every MCP server's tools at boot — there's no per-server enable flag; listing the server registers its tools. To require human approval for discovered MCP tools (which `tools.entries[]` cannot name ahead of time), add `tools.approval_rules[]`: name / server globs and MCP annotation selectors (`destructive`, `not_read_only`) with the usual `approval:` block — see `docs/CONFIG.md` › `tools.approval_rules`. Built-in tools live in the harbor binary — list `clock.now` to enable, omit to disable. MCP servers are external processes; see [`configure-memory-and-skills`](../configure-memory-and-skills/SKILL.md) for the skill-vs-tool axis.
 
 > **Southbound OAuth binding — the credential-sink allow-list is mandatory (D-300).** When an `mcp_servers[]` connection sets `oauth_provider: <name>` (a per-identity bearer injected per call), the named `tools.oauth_providers[]` entry MUST declare a non-empty `allowed_downstream_hosts` that lists the connection's host — the credential-plane invariant is that no admin-writable field determines where a credential is sent, so the sink set is boot-pinned. A bound provider with no allow-list, or a connection host that isn't listed, fails at **boot** (not at first call). See `docs/CONFIG.md` › `tools.oauth_providers` and `tools.oauth_credential_brokers`.

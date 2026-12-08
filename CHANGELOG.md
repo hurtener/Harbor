@@ -17,6 +17,39 @@ Two versions move independently in Harbor (RFC §5.3):
 
 ## [Unreleased]
 
+### Added
+
+- **Unclassified MCP tool errors can stop retrying.** A new
+  `tools.mcp_unclassified_error_class` setting decides how an MCP `isError`
+  result with no classification is retried. The default, `transient`, keeps
+  today's behaviour (retried under the tool policy, 4 attempts by default).
+  `tool_domain` gives it one attempt, so a permanent failure the server only
+  reports as text (for example a 404 `not_found`) reaches the model at once
+  instead of after three identical retries. A result with an explicit
+  `retryable` flag still retries. The lifecycle class still reports
+  `unclassified`.
+- **A structured error code under `error` is classified.** A server that
+  serializes its typed error as `{"error": "not_found", "message": …}` (no
+  `code` key) is now classified by the same closed code set as
+  `structuredContent.code`, so its `not_found` / `invalid_argument` errors
+  are permanent instead of retried. A present `code` key still wins.
+- **A run no longer resends a call that already failed permanently.**
+  When the planner reissues the identical tool call (same tool and
+  arguments) after it failed with a permanent MCP class (`not_found`,
+  `invalid_argument`, `validation`, `conflict` or `tool_domain`), the
+  runtime answers from the run's history instead of calling the server
+  again. The model sees "this exact call already failed in this run and
+  was not sent again" with the original error. Any intervening step that
+  could change the outcome (a non-read-only tool call, steering, a task)
+  clears this; `authorization` failures are always resent.
+
+### Fixed
+
+- **`max_attempts: 1` on its own now makes one attempt.** A tool or MCP
+  server policy that set only `max_attempts: 1` was read as an unset
+  policy and silently fell back to the default of 4 attempts. Policies
+  that also set another field (a timeout, a backoff) were not affected.
+
 ## [1.61.3] - 2026-12-07
 
 ### Fixed

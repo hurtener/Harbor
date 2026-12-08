@@ -176,6 +176,13 @@ type Config struct {
 	// `server_loading_modes` overrides win over it. Resource / prompt
 	// wrappers stay deferred regardless.
 	DefaultLoading tools.LoadingMode
+	// UnclassifiedErrorClass is the class given to an IsError tool result
+	// that carries no classification signal (`tools.mcp_unclassified_error_class`):
+	// "" / "transient" keeps the legacy retried-as-transient behavior;
+	// "tool_domain" makes it permanent for the unchanged invocation (one
+	// attempt). Either way the lifecycle projection reports it as
+	// unclassified. Any other value is rejected by Validate.
+	UnclassifiedErrorClass string
 	// DefaultIdentity is the fallback identity stamped on
 	// transport-side events (notifications that arrive without an
 	// inflight call). Required so the bus's ValidateEvent does not
@@ -408,6 +415,9 @@ func (c Config) validate() error {
 	case "", tools.LoadingAlways, tools.LoadingDeferred:
 	default:
 		return fmt.Errorf("%w: unknown DefaultLoading %q", ErrInvalidConfig, c.DefaultLoading)
+	}
+	if _, ok := tools.ResolveMCPUnclassifiedErrorClass(c.UnclassifiedErrorClass); !ok {
+		return fmt.Errorf("%w: unknown UnclassifiedErrorClass %q (want \"transient\" or \"tool_domain\")", ErrInvalidConfig, c.UnclassifiedErrorClass)
 	}
 	mode := c.TransportMode
 	if mode == "" {
@@ -680,6 +690,17 @@ func New(cfg Config) (*Provider, error) {
 		clientOpts,
 	)
 	return p, nil
+}
+
+// unclassifiedErrorClass resolves the fallback class for an IsError result
+// with no classification signal. Config.Validate has already rejected an
+// unknown setting, so the zero/unknown case is the legacy transient class.
+func (p *Provider) unclassifiedErrorClass() tools.MCPToolErrorClass {
+	class, ok := tools.ResolveMCPUnclassifiedErrorClass(p.cfg.UnclassifiedErrorClass)
+	if !ok {
+		return tools.MCPToolErrorTransient
+	}
+	return class
 }
 
 // defaultLoading resolves the provider's driver-default LoadingMode for
@@ -1513,7 +1534,7 @@ func (p *Provider) callTool(ctx context.Context, name string, args json.RawMessa
 		}
 		return tools.ToolResult{}, fmt.Errorf("%w: call %q: %w", ErrTransportFailed, name, safeDownstreamCause(err))
 	}
-	value, lowerErr := lowerCallToolResult(res)
+	value, lowerErr := lowerCallToolResultWith(res, p.unclassifiedErrorClass())
 	// Materialize typed MCP binary parts before either planner observation or
 	// MCP App context capture. A store failure is terminal for this result:
 	// returning the lowered bytes (or a JSON/truncated fallback) would leak
