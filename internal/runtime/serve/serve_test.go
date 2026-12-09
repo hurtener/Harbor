@@ -33,6 +33,8 @@ import (
 	"github.com/hurtener/Harbor/internal/llm"
 	_ "github.com/hurtener/Harbor/internal/llm/mock"
 	"github.com/hurtener/Harbor/internal/protocol/auth"
+	protoerrors "github.com/hurtener/Harbor/internal/protocol/errors"
+	"github.com/hurtener/Harbor/internal/protocol/methods"
 )
 
 // serveTestYAML is a minimal hermetic config (in-memory drivers + mock LLM).
@@ -218,6 +220,32 @@ func TestBoot_NilValidatorFromFactory_FailsLoud(t *testing.T) {
 	_, err := Boot(context.Background(), opts)
 	if !errors.Is(err, ErrAuthValidatorRequired) {
 		t.Fatalf("want ErrAuthValidatorRequired, got %v", err)
+	}
+}
+
+func TestBoot_ImpersonatedControl_ReachesRunLookup(t *testing.T) {
+	signer := newTestSigner(t)
+	opts := baseOptions(t)
+	opts.AuthValidatorFactory = signer.factory()
+	h := bootTest(t, t.Context(), opts)
+
+	admin := identity.Identity{TenantID: "tenant-test", UserID: "admin", SessionID: "admin-session"}
+	req := httptest.NewRequest(http.MethodPost, "/v1/control/"+string(methods.MethodReject), strings.NewReader(`{
+		"identity": {
+			"tenant":"tenant-test", "user":"owner", "session":"owner-session", "run":"missing-run",
+			"actor":{"tenant":"tenant-test", "user":"admin", "session":"admin-session"},
+			"requester":{"tenant":"tenant-test", "user":"admin", "session":"admin-session"},
+			"impersonating":{"tenant":"tenant-test", "user":"owner", "session":"owner-session"}
+		}
+	}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+signer.sign(t, admin, []string{string(auth.ScopeAdmin)}))
+	rec := httptest.NewRecorder()
+	h.Handler().ServeHTTP(rec, req)
+
+	var resp protoerrors.Error
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil || rec.Code != http.StatusNotFound || resp.Code != protoerrors.CodeNotFound {
+		t.Fatalf("impersonated reject = %d %s, want 404 %s from run lookup", rec.Code, rec.Body.String(), protoerrors.CodeNotFound)
 	}
 }
 

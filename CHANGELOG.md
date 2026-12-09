@@ -17,6 +17,13 @@ Two versions move independently in Harbor (RFC §5.3):
 
 ## [Unreleased]
 
+### Fixed
+
+- **Admin impersonation control requests work on the standard serving path.**
+  The served mux never passed the audit redactor to the control transport, so
+  every audited on-behalf-of control request (approve, reject, resume for a run
+  owner) was refused fail-closed with `runtime_error`. The redactor is now wired.
+
 ## [1.61.3] - 2026-12-07
 
 ### Fixed

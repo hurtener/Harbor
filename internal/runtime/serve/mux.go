@@ -330,6 +330,7 @@ func BuildMux(in MuxInput) (*BuiltMux, error) {
 		muxOpts = append(muxOpts, transports.WithoutValidator())
 	}
 	muxOpts = append(muxOpts, transports.WithAgentReachAuthorizer(in.AgentReach))
+	muxOpts = append(muxOpts, transports.WithRedactor(red))
 
 	// The session-erasure cascade is available only when every scoped store
 	// the cascade deletes is present; the same condition gates the capability
