@@ -17,6 +17,8 @@ Two versions move independently in Harbor (RFC §5.3):
 
 ## [Unreleased]
 
+## [1.61.4] - 2026-12-09
+
 ### Fixed
 
 - **Admin impersonation control requests work on the standard serving path.**
