@@ -43,7 +43,9 @@ func promptCacheWireRequest(t *testing.T, provider, model string, settings llm.P
 	defer cancel()
 	text := "hola"
 	req.Model = model
-	req.Messages = []llm.ChatMessage{{Role: llm.RoleUser, Content: llm.Content{Text: &text}}}
+	if req.Messages == nil {
+		req.Messages = []llm.ChatMessage{{Role: llm.RoleUser, Content: llm.Content{Text: &text}}}
+	}
 	if _, err := driver.Complete(ctx, req); err != nil {
 		t.Fatal(err)
 	}
@@ -134,6 +136,76 @@ func TestDriver_OpenRouterSendsPromptCacheKeyAndOptInRouting(t *testing.T) {
 			t.Errorf("provider routing = %s", body["provider"])
 		}
 	})
+}
+
+// cacheMarks returns, per message on the wire, its text and whether it
+// carries a cache breakpoint; string content cannot carry one.
+func cacheMarks(t *testing.T, body map[string]json.RawMessage) (marked []string) {
+	t.Helper()
+	var messages []struct {
+		Content json.RawMessage `json:"content"`
+	}
+	if err := json.Unmarshal(body["messages"], &messages); err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range messages {
+		var blocks []struct {
+			Text         string `json:"text"`
+			CacheControl *struct {
+				Type string `json:"type"`
+			} `json:"cache_control"`
+		}
+		if json.Unmarshal(m.Content, &blocks) != nil {
+			continue
+		}
+		for _, b := range blocks {
+			if b.CacheControl != nil && b.CacheControl.Type == "ephemeral" {
+				marked = append(marked, b.Text)
+			}
+		}
+	}
+	return marked
+}
+
+func TestDriver_OpenRouterMarksCacheBreakpointsForExplicitCacheModels(t *testing.T) {
+	msg := func(role llm.Role, text string) llm.ChatMessage {
+		return llm.ChatMessage{Role: role, Content: llm.Content{Text: &text}}
+	}
+	step := func(id, result string) []llm.ChatMessage {
+		tool := msg(llm.RoleTool, result)
+		tool.ToolCallID = &id
+		return []llm.ChatMessage{
+			{Role: llm.RoleAssistant, ToolCalls: []llm.ToolCallStructured{{ID: id, Name: "lookup", Args: json.RawMessage(`{}`)}}},
+			tool,
+		}
+	}
+	base := []llm.ChatMessage{msg(llm.RoleSystem, "spine"), msg(llm.RoleSystem, "memory"), msg(llm.RoleUser, "question")}
+	// Each step ends in a message the next step renders differently.
+	first := append(append([]llm.ChatMessage{}, base...), msg(llm.RoleUser, "refs 1"))
+	second := append(append(append([]llm.ChatMessage{}, base...), step("a", "result a")...), msg(llm.RoleUser, "refs 2"))
+	send := func(model, scope string, settings llm.PromptCacheSettings, messages []llm.ChatMessage) string {
+		body := promptCacheWireRequest(t, "openrouter", model, settings, llm.CompleteRequest{PromptCacheScope: scope, Messages: messages})
+		return strings.Join(cacheMarks(t, body), "|")
+	}
+	const claude = "anthropic/claude-sonnet-5.6"
+	if got := send(claude, "scope", llm.PromptCacheSettings{}, first); got != "spine|memory|question|refs 1" {
+		t.Errorf("first step marks = %q", got)
+	}
+	if got := send(claude, "scope", llm.PromptCacheSettings{}, second); got != "spine|question|result a|refs 2" {
+		t.Errorf("second step marks = %q", got)
+	}
+	for name, got := range map[string]string{
+		"other family": send("openai/gpt-6-luna", "scope", llm.PromptCacheSettings{}, second),
+		"disabled":     send(claude, "scope", llm.PromptCacheSettings{Disabled: true}, second),
+		"no scope":     send(claude, "", llm.PromptCacheSettings{}, second),
+	} {
+		if got != "" {
+			t.Errorf("%s: marks = %q, want none", name, got)
+		}
+	}
+	if text := *second[0].Content.Text; text != "spine" {
+		t.Errorf("caller's request changed: %q", text)
+	}
 }
 
 // Tool schemas reach the provider without $schema / $comment noise.
