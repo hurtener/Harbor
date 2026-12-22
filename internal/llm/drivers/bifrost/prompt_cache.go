@@ -1,6 +1,8 @@
 package bifrost
 
 import (
+	"strings"
+
 	bfschemas "github.com/maximhq/bifrost/core/schemas"
 
 	"github.com/hurtener/Harbor/internal/llm"
@@ -22,7 +24,8 @@ const (
 	// typed fields. Its documented body fields travel as passthrough
 	// extra params: prompt_cache_key (cache and fallback session-affinity
 	// key), session_id (opt-in affinity from the first request) and
-	// provider{order, allow_fallbacks} (opt-in upstream pinning).
+	// provider{order, allow_fallbacks} (opt-in upstream pinning). Models
+	// that cache only marked prefixes also get cache_control breakpoints.
 	promptCacheRouter
 )
 
@@ -69,6 +72,9 @@ func applyPromptCache(bfReq *bfschemas.BifrostChatRequest, scope string, setting
 			if settings.StickyRouting {
 				extra["session_id"] = key
 			}
+			if explicitCacheModel(bfReq.Model) {
+				markCacheBreakpoints(bfReq.Input)
+			}
 		}
 		if len(settings.ProviderOrder) > 0 {
 			routing := map[string]interface{}{"order": append([]string(nil), settings.ProviderOrder...)}
@@ -90,6 +96,60 @@ func applyPromptCache(bfReq *bfschemas.BifrostChatRequest, scope string, setting
 		return true
 	}
 	return false
+}
+
+// trailingCacheBreakpoints is how many trailing messages carry a breakpoint.
+// With the one on the system prompt it fills the four a request may have.
+const trailingCacheBreakpoints = 3
+
+// explicitCacheModel reports whether a router model caches only the prefixes
+// the request marks, instead of any repeated prefix.
+func explicitCacheModel(model string) bool {
+	return strings.HasPrefix(strings.TrimPrefix(model, "~"), "anthropic/")
+}
+
+// markCacheBreakpoints marks the leading system message (tools and system
+// prompt) and the last few messages. An entry is readable only at a position
+// an earlier request marked, and a request may end in messages that the next
+// step renders differently (retained references, steering), so marking only
+// the last message could write on every step and never read.
+func markCacheBreakpoints(messages []bfschemas.ChatMessage) {
+	if len(messages) == 0 {
+		return
+	}
+	first := 0
+	if messages[0].Role == bfschemas.ChatMessageRoleSystem {
+		markCacheBreakpoint(&messages[0])
+		first = 1
+	}
+	for i, left := len(messages)-1, trailingCacheBreakpoints; i >= first && left > 0; i-- {
+		if markCacheBreakpoint(&messages[i]) {
+			left--
+		}
+	}
+}
+
+// markCacheBreakpoint marks the message's last block when it is non-empty
+// text, turning plain string content into one text block. Assistant messages
+// are skipped: their neighbours already bound the same prefix.
+func markCacheBreakpoint(msg *bfschemas.ChatMessage) bool {
+	if msg.Role == bfschemas.ChatMessageRoleAssistant || msg.Content == nil {
+		return false
+	}
+	blocks := msg.Content.ContentBlocks
+	if msg.Content.ContentStr != nil {
+		blocks = []bfschemas.ChatContentBlock{{Type: bfschemas.ChatContentBlockTypeText, Text: msg.Content.ContentStr}}
+	}
+	if len(blocks) == 0 {
+		return false
+	}
+	last := &blocks[len(blocks)-1]
+	if last.Type != bfschemas.ChatContentBlockTypeText || last.Text == nil || strings.TrimSpace(*last.Text) == "" {
+		return false
+	}
+	last.CacheControl = &bfschemas.CacheControl{Type: bfschemas.CacheControlTypeEphemeral}
+	msg.Content = &bfschemas.ChatMessageContent{ContentBlocks: blocks}
+	return true
 }
 
 func ensureParams(bfReq *bfschemas.BifrostChatRequest) *bfschemas.ChatParameters {
