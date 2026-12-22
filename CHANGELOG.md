@@ -17,6 +17,16 @@ Two versions move independently in Harbor (RFC §5.3):
 
 ## [Unreleased]
 
+## [1.61.5] - 2026-12-22
+
+### Fixed
+
+- **Prompt caching works for Anthropic models behind OpenRouter.** These
+  models cache only the prefixes a request marks, and Harbor marked none, so
+  every step paid for its whole prompt again. Requests now mark the system
+  prompt and the last three messages. `llm.prompt_cache.key: off` still turns
+  caching off; other model families are unchanged.
+
 ## [1.61.4] - 2026-12-09
 
 ### Fixed
